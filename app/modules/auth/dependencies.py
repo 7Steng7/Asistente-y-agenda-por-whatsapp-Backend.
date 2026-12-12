@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import Cookie, Depends
 
+from app.core import rate_limit
 from app.core.config import get_settings
 from app.core.errors import Forbidden, Unauthorized
 from app.core.security import decode_session_token
@@ -22,7 +23,9 @@ async def get_current_user(
     if not session_token:
         raise Unauthorized
     secret = get_settings().session_secret.get_secret_value()
-    return await service.resolve_session(decode_session_token(session_token, secret))
+    user = await service.resolve_session(decode_session_token(session_token, secret))
+    await rate_limit.hit(f"tenant:{user.tenant_id}", limit=600, window_seconds=60)
+    return user
 
 
 CurrentUserDep = Annotated[CurrentUser, Depends(get_current_user)]

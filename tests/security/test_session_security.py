@@ -45,3 +45,15 @@ async def test_validation_errors_do_not_echo_passwords(client: AsyncClient):
     response = await client.post("/api/v1/auth/login", json={"password": "my secret value"})
     assert response.status_code == 422
     assert "my secret value" not in response.text
+
+
+async def test_login_is_limited_per_email_with_retry_after(client: AsyncClient):
+    await make_tenant_with_owner()
+    body = {"email": "laura@example.com", "password": "otra frase larga cualquiera"}
+    statuses = [(await client.post("/api/v1/auth/login", json=body)).status_code for _ in range(11)]
+    assert statuses == [401] * 10 + [429]
+
+    response = await client.post("/api/v1/auth/login", json={**body, "password": PASSWORD})
+    assert response.status_code == 429, "the right password does not skip the limit"
+    assert int(response.headers["retry-after"]) > 0
+    assert response.headers["content-type"] == "application/problem+json"

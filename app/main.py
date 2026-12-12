@@ -3,13 +3,16 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI, Request, Response
 
+from app.core import rate_limit
 from app.core.config import get_settings
 from app.core.db import init_db
-from app.core.errors import problem, register_error_handlers
+from app.core.errors import TooManyRequests, problem, register_error_handlers
+from app.core.redis import close_redis
 from app.modules.auth.router import public_router as auth_public_router
 from app.modules.auth.router import router as auth_router
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+WEBHOOK_PREFIX = "/api/v1/webhooks/"
 
 
 def create_app() -> FastAPI:
@@ -20,6 +23,7 @@ def create_app() -> FastAPI:
         client = await init_db(settings)
         yield
         await client.close()
+        await close_redis()
 
     show_docs = settings.environment != "production"
     app = FastAPI(
@@ -40,6 +44,20 @@ def create_app() -> FastAPI:
         origin = request.headers.get("origin")
         if request.method in UNSAFE_METHODS and origin and origin not in settings.allowed_origins:
             return problem(request, 403, "Origin not allowed.")
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def limit_per_ip(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        # The WhatsApp webhook comes from Meta's servers and has its own signature check.
+        path = request.url.path
+        if path.startswith("/api/") and not path.startswith(WEBHOOK_PREFIX):
+            client_ip = request.client.host if request.client else "unknown"
+            try:
+                await rate_limit.hit(f"ip:{client_ip}", limit=300, window_seconds=60)
+            except TooManyRequests as exc:
+                return problem(request, 429, exc.detail, exc.headers)
         return await call_next(request)
 
     api = APIRouter(prefix="/api/v1")
