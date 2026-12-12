@@ -9,7 +9,7 @@ from httpx_ws.transport import ASGIWebSocketTransport
 from app.main import create_app
 from app.modules.auth.dependencies import SESSION_COOKIE
 from tests.conftest import ORIGIN
-from tests.factories import PASSWORD, customer_writes, make_tenant_with_owner
+from tests.factories import PASSWORD, customer_writes, make_company_with_owner
 
 URL = "https://test/api/v1/ws/panel"
 LOGIN = {"email": "laura@example.com", "password": PASSWORD}
@@ -38,9 +38,9 @@ async def close_code(client: AsyncClient, **kwargs) -> int:
     return codes[0]
 
 
-async def test_panel_receives_its_own_tenant_events():
-    clinic, _ = await make_tenant_with_owner()
-    vet, _ = await make_tenant_with_owner(business="Veterinaria Dos", email="vet@example.com")
+async def test_panel_receives_its_own_company_events():
+    clinic, _ = await make_company_with_owner()
+    vet, _ = await make_company_with_owner(business="Veterinaria Dos", email="vet@example.com")
     async with socket_client() as client:
         await client.post("/api/v1/auth/login", json=LOGIN)
         async with aconnect_ws(URL, client) as ws:
@@ -59,7 +59,7 @@ async def test_panel_socket_requires_a_session():
 
 
 async def test_panel_socket_rejects_other_origins():
-    await make_tenant_with_owner()
+    await make_company_with_owner()
     async with socket_client() as client:
         await client.post("/api/v1/auth/login", json=LOGIN)
         assert await close_code(client, headers={"Origin": "https://evil.example"}) == 4403

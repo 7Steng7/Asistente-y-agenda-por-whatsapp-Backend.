@@ -1,19 +1,19 @@
 from httpx import AsyncClient
 
-from tests.factories import PASSWORD, customer_writes, make_tenant_with_owner
+from tests.factories import PASSWORD, customer_writes, make_company_with_owner
 
 
 async def logged_in(client: AsyncClient):
-    tenant, owner = await make_tenant_with_owner()
+    company, owner = await make_company_with_owner()
     await client.post(
         "/api/v1/auth/login", json={"email": "laura@example.com", "password": PASSWORD}
     )
-    return tenant, owner
+    return company, owner
 
 
 async def test_inbox_flow_matches_the_panel_contract(client: AsyncClient):
-    tenant, owner = await logged_in(client)
-    incoming = await customer_writes(tenant)
+    company, owner = await logged_in(client)
+    incoming = await customer_writes(company)
     cid = str(incoming.conversation.id)
 
     listing = (await client.get("/api/v1/conversations")).json()
@@ -71,8 +71,8 @@ async def test_inbox_flow_matches_the_panel_contract(client: AsyncClient):
 
 
 async def test_reply_validation(client: AsyncClient):
-    tenant, _ = await logged_in(client)
-    cid = str((await customer_writes(tenant)).conversation.id)
+    company, _ = await logged_in(client)
+    cid = str((await customer_writes(company)).conversation.id)
     await client.post(f"/api/v1/conversations/{cid}/takeover")
     assert (
         await client.post(f"/api/v1/conversations/{cid}/messages", json={"content": "   "})

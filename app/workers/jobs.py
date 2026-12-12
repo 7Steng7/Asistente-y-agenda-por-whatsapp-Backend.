@@ -12,35 +12,35 @@ from app.modules.whatsapp import client as whatsapp_client
 from app.modules.whatsapp import service as whatsapp
 
 
-async def deliver_message(ctx: dict[str, Any], *, tenant_id: str, message_id: str) -> None:
-    tenant, message = PydanticObjectId(tenant_id), PydanticObjectId(message_id)
+async def deliver_message(ctx: dict[str, Any], *, company_id: str, message_id: str) -> None:
+    company, message = PydanticObjectId(company_id), PydanticObjectId(message_id)
     try:
-        await whatsapp.deliver(tenant, message)
+        await whatsapp.deliver(company, message)
     except whatsapp_client.TemporaryError:
         if _last_attempt(ctx):
-            await whatsapp.give_up_delivery(tenant, message)
+            await whatsapp.give_up_delivery(company, message)
             return
         raise
 
 
-async def reply_to_customer(ctx: dict[str, Any], *, tenant_id: str, conversation_id: str) -> None:
-    tenant, conversation = PydanticObjectId(tenant_id), PydanticObjectId(conversation_id)
+async def reply_to_customer(ctx: dict[str, Any], *, company_id: str, conversation_id: str) -> None:
+    company, conversation = PydanticObjectId(company_id), PydanticObjectId(conversation_id)
     try:
-        await assistant.reply(tenant, conversation)
+        await assistant.reply(company, conversation)
     except llm.TemporaryError:
         if _last_attempt(ctx):
-            await assistant.give_up(tenant, conversation)
+            await assistant.give_up(company, conversation)
             return
         raise
 
 
-async def index_knowledge(ctx: dict[str, Any], *, tenant_id: str, entry_id: str) -> None:
-    tenant, entry = PydanticObjectId(tenant_id), PydanticObjectId(entry_id)
+async def index_knowledge(ctx: dict[str, Any], *, company_id: str, entry_id: str) -> None:
+    company, entry = PydanticObjectId(company_id), PydanticObjectId(entry_id)
     try:
-        await knowledge.index_entry(tenant, entry)
+        await knowledge.index_entry(company, entry)
     except voyage.TemporaryError:
         if _last_attempt(ctx):
-            await knowledge.mark_failed(tenant, entry)
+            await knowledge.mark_failed(company, entry)
             return
         raise
 

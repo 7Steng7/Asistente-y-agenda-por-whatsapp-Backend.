@@ -15,14 +15,14 @@ def now(monkeypatch):
 
 
 async def login(client: AsyncClient):
-    tenant, _ = await make_clinic()
-    incoming = await customer_writes(tenant)
+    company, _ = await make_clinic()
+    incoming = await customer_writes(company)
     await client.post(
         "/api/v1/auth/login",
         json={"email": "laura@example.com", "password": PASSWORD},
         headers={"Origin": ORIGIN},
     )
-    return tenant, incoming
+    return company, incoming
 
 
 async def test_availability(client: AsyncClient):
@@ -108,10 +108,10 @@ async def test_range_is_limited(client: AsyncClient):
 
 
 async def test_customer_profile_shows_next_and_attended_appointments(client, monkeypatch):
-    tenant, incoming = await login(client)
+    company, incoming = await login(client)
     for day in (14, 19):
         await appointments.book(
-            tenant.id,
+            company.id,
             contact_id=incoming.contact.id,
             service_id="cleaning",
             starts_at=local(day, 9),

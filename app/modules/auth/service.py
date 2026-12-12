@@ -21,7 +21,7 @@ from app.core.security import (
 )
 from app.modules.auth.models import Role, Session, User
 from app.modules.auth.schemas import CurrentUser
-from app.modules.tenants.models import Tenant
+from app.modules.companies.models import Company
 
 SESSION_LIFETIME = timedelta(hours=4)
 
@@ -29,7 +29,7 @@ SESSION_LIFETIME = timedelta(hours=4)
 @dataclass(frozen=True)
 class LoginResult:
     user: User
-    tenant: Tenant
+    company: Company
     session_id: str
     issued_at: datetime
     expires_at: datetime
@@ -49,7 +49,7 @@ async def _hash(password: str) -> str:
 
 
 async def login(email: str, password: str) -> LoginResult:
-    # The only lookups without a tenant filter: the tenant comes from the user found here.
+    # The only lookups without a company filter: the company comes from the user found here.
     user = await User.find_one(User.email == normalize_email(email))
     if user is None or not user.is_active:
         await asyncio.to_thread(spend_password_check_time, password, _pepper())
@@ -59,21 +59,21 @@ async def login(email: str, password: str) -> LoginResult:
     if needs_rehash(user.password_hash):
         await user.set({User.password_hash: await _hash(password)})
 
-    tenant = await Tenant.get(user.tenant_id)
-    if tenant is None:
+    company = await Company.get(user.company_id)
+    if company is None:
         raise InvalidCredentials
 
     session_id = new_session_id()
     issued_at = utcnow()
     expires_at = issued_at + SESSION_LIFETIME
     await Session(
-        tenant_id=user.tenant_id,
+        company_id=user.company_id,
         user_id=user.id,
         token_hash=hash_session_id(session_id),
         created_at=issued_at,
         expires_at=expires_at,
     ).insert()
-    return LoginResult(user, tenant, session_id, issued_at, expires_at)
+    return LoginResult(user, company, session_id, issued_at, expires_at)
 
 
 async def resolve_session(session_id: str) -> CurrentUser:
@@ -82,46 +82,50 @@ async def resolve_session(session_id: str) -> CurrentUser:
     # The TTL index deletes expired sessions about once a minute: check the date as well.
     if session is None or session.expires_at <= utcnow():
         raise Unauthorized
-    user = await User.get_scoped(session.tenant_id, session.user_id)
+    user = await User.get_scoped(session.company_id, session.user_id)
     if user is None or not user.is_active:
         raise Unauthorized
     return CurrentUser(
         session_id=session.id,
         user_id=user.id,
-        tenant_id=user.tenant_id,
+        company_id=user.company_id,
         role=user.role,
         name=user.name,
         email=user.email,
     )
 
 
-async def get_session(current: CurrentUser) -> tuple[User, Tenant]:
-    user = await User.get_scoped(current.tenant_id, current.user_id)
-    tenant = await Tenant.get(current.tenant_id)
-    if user is None or tenant is None:
+async def get_session(current: CurrentUser) -> tuple[User, Company]:
+    user = await User.get_scoped(current.company_id, current.user_id)
+    company = await Company.get(current.company_id)
+    if user is None or company is None:
         raise Unauthorized
-    return user, tenant
+    return user, company
 
 
 async def logout(current: CurrentUser) -> None:
-    await Session.scoped(current.tenant_id, Session.id == current.session_id).delete()
+    await Session.scoped(current.company_id, Session.id == current.session_id).delete()
 
 
-async def revoke_user_sessions(tenant_id: PydanticObjectId, user_id: PydanticObjectId) -> None:
+async def revoke_user_sessions(company_id: PydanticObjectId, user_id: PydanticObjectId) -> None:
     """After a password, role or membership change: the person must log in again."""
-    await Session.scoped(tenant_id, Session.user_id == user_id).delete()
+    await Session.scoped(company_id, Session.user_id == user_id).delete()
 
 
 async def create_user(
-    tenant_id: PydanticObjectId, *, email: str, name: str, role: Role, password: str
+    company_id: PydanticObjectId, *, email: str, name: str, role: Role, password: str
 ) -> User:
-    tenant = await Tenant.get(tenant_id)
-    if tenant is None:
+    company = await Company.get(company_id)
+    if company is None:
         raise NotFound("The business does not exist.")
     email = normalize_email(email)
-    check_password_policy(password, context=[email, name, tenant.name])
+    check_password_policy(password, context=[email, name, company.name])
     user = User(
-        tenant_id=tenant_id, email=email, name=name, role=role, password_hash=await _hash(password)
+        company_id=company_id,
+        email=email,
+        name=name,
+        role=role,
+        password_hash=await _hash(password),
     )
     try:
         return await user.insert()
@@ -129,16 +133,16 @@ async def create_user(
         raise Conflict("Ese correo ya tiene una cuenta.") from exc
 
 
-async def create_tenant_with_owner(
+async def create_company_with_owner(
     *, business_name: str, timezone: str, owner_email: str, owner_name: str, password: str
-) -> tuple[Tenant, User]:
+) -> tuple[Company, User]:
     check_password_policy(password, context=[owner_email, owner_name, business_name])
-    tenant = await Tenant(name=business_name, timezone=timezone).insert()
+    company = await Company(name=business_name, timezone=timezone).insert()
     try:
         owner = await create_user(
-            tenant.id, email=owner_email, name=owner_name, role="owner", password=password
+            company.id, email=owner_email, name=owner_name, role="owner", password=password
         )
     except Exception:
-        await tenant.delete()
+        await company.delete()
         raise
-    return tenant, owner
+    return company, owner

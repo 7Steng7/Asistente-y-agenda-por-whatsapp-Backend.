@@ -15,7 +15,7 @@ class CurrentUser(BaseModel):
 
     session_id: PydanticObjectId
     user_id: PydanticObjectId
-    tenant_id: PydanticObjectId
+    company_id: PydanticObjectId
     role: Role
     name: str
     email: str
@@ -28,7 +28,7 @@ class UserOut(BaseModel):
     role: Role
 
 
-class TenantOut(BaseModel):
+class CompanyOut(BaseModel):
     id: str
     name: str
     timezone: str
@@ -36,4 +36,4 @@ class TenantOut(BaseModel):
 
 class SessionOut(BaseModel):
     user: UserOut
-    tenant: TenantOut
+    company: CompanyOut

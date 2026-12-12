@@ -6,12 +6,12 @@ from pydantic import Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
 from app.core.clock import utcnow
-from app.core.tenancy import TenantDocument
+from app.core.scoping import CompanyDocument
 
 EntryStatus = Literal["pending", "ready", "failed"]
 
 
-class KnowledgeEntry(TenantDocument):
+class KnowledgeEntry(CompanyDocument):
     """A text the business wrote for the assistant: policies, treatments, directions..."""
 
     title: str
@@ -25,12 +25,14 @@ class KnowledgeEntry(TenantDocument):
     class Settings:
         name = "knowledge_entries"
         indexes = [  # noqa: RUF012
-            IndexModel([("tenant_id", ASCENDING), ("created_at", DESCENDING), ("_id", DESCENDING)]),
-            IndexModel([("tenant_id", ASCENDING), ("status", ASCENDING)]),
+            IndexModel(
+                [("company_id", ASCENDING), ("created_at", DESCENDING), ("_id", DESCENDING)]
+            ),
+            IndexModel([("company_id", ASCENDING), ("status", ASCENDING)]),
         ]
 
 
-class KnowledgeChunk(TenantDocument):
+class KnowledgeChunk(CompanyDocument):
     """A piece of an entry with its embedding (ADR 0017). Searched with Atlas Vector Search."""
 
     entry_id: PydanticObjectId
@@ -41,7 +43,7 @@ class KnowledgeChunk(TenantDocument):
 
     class Settings:
         name = "knowledge_chunks"
-        indexes = [IndexModel([("tenant_id", ASCENDING), ("entry_id", ASCENDING)])]  # noqa: RUF012
+        indexes = [IndexModel([("company_id", ASCENDING), ("entry_id", ASCENDING)])]  # noqa: RUF012
 
 
 VECTOR_INDEX = "knowledge_vector"
@@ -55,6 +57,6 @@ VECTOR_INDEX_DEFINITION = {
             "similarity": "cosine",
         },
         # Every search filters by business (ADR 0003).
-        {"type": "filter", "path": "tenant_id"},
+        {"type": "filter", "path": "company_id"},
     ]
 }

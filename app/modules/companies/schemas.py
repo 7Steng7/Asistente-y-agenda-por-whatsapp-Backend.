@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.modules.auth.models import Role
-from app.modules.tenants.models import BookingRules, Faq, Service, TimeRange, Weekday
+from app.modules.companies.models import BookingRules, Faq, Service, TimeRange, Weekday
 
 
 def _text(max_length: int, min_length: int = 1):
@@ -32,7 +32,7 @@ class FaqIn(BaseModel):
     answer: _text(2000)
 
 
-class TenantPatch(BaseModel):
+class CompanyPatch(BaseModel):
     """Only the fields sent change. The WhatsApp number is not editable from the panel."""
 
     model_config = ConfigDict(extra="forbid")
@@ -80,7 +80,7 @@ class TenantPatch(BaseModel):
         return value
 
 
-class TenantSettingsOut(BaseModel):
+class CompanySettingsOut(BaseModel):
     id: str
     name: str
     timezone: str

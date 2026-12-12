@@ -6,17 +6,17 @@ from app.core.security import encode_session_token
 from app.modules.auth import service
 from app.modules.auth.dependencies import SESSION_COOKIE, CurrentUserDep, get_current_user
 from app.modules.auth.models import User
-from app.modules.auth.schemas import LoginRequest, SessionOut, TenantOut, UserOut
-from app.modules.tenants.models import Tenant
+from app.modules.auth.schemas import CompanyOut, LoginRequest, SessionOut, UserOut
+from app.modules.companies.models import Company
 
 public_router = APIRouter(prefix="/auth", tags=["auth"])
 router = APIRouter(prefix="/auth", tags=["auth"], dependencies=[Depends(get_current_user)])
 
 
-def _session_out(user: User, tenant: Tenant) -> SessionOut:
+def _session_out(user: User, company: Company) -> SessionOut:
     return SessionOut(
         user=UserOut(id=str(user.id), name=user.name, email=user.email, role=user.role),
-        tenant=TenantOut(id=str(tenant.id), name=tenant.name, timezone=tenant.timezone),
+        company=CompanyOut(id=str(company.id), name=company.name, timezone=company.timezone),
     )
 
 
@@ -41,7 +41,7 @@ async def login(body: LoginRequest, request: Request, response: Response) -> Ses
         samesite="lax",
         path="/",
     )
-    return _session_out(result.user, result.tenant)
+    return _session_out(result.user, result.company)
 
 
 @router.get("/session", summary="Current session")

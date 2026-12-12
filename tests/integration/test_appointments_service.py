@@ -17,14 +17,14 @@ def now(monkeypatch):
 
 
 async def clinic_and_customer():
-    tenant, _ = await make_clinic()
-    incoming = await customer_writes(tenant)
-    return tenant, incoming.contact
+    company, _ = await make_clinic()
+    incoming = await customer_writes(company)
+    return company, incoming.contact
 
 
-async def book(tenant, contact, starts_at, service_id="cleaning"):
+async def book(company, contact, starts_at, service_id="cleaning"):
     return await appointments.book(
-        tenant.id,
+        company.id,
         contact_id=contact.id,
         service_id=service_id,
         starts_at=starts_at,
@@ -33,37 +33,37 @@ async def book(tenant, contact, starts_at, service_id="cleaning"):
 
 
 async def test_booking_takes_the_time(events):
-    tenant, contact = await clinic_and_customer()
+    company, contact = await clinic_and_customer()
 
-    appointment = await book(tenant, contact, local(15, 9))
+    appointment = await book(company, contact, local(15, 9))
 
     assert appointment.status == "confirmed"
     assert appointment.service_name == "Limpieza"
     assert appointment.ends_at == local(15, 9, 40)
     assert appointment.contact_name == "Andrea Gómez"
-    assert await AppointmentSlot.scoped(tenant.id).count() == 3
+    assert await AppointmentSlot.scoped(company.id).count() == 3
     assert {"type": "appointment.updated", "appointment_id": str(appointment.id)} in events
 
 
 async def test_overlapping_booking_is_refused():
-    tenant, contact = await clinic_and_customer()
-    await book(tenant, contact, local(15, 9))
+    company, contact = await clinic_and_customer()
+    await book(company, contact, local(15, 9))
 
     with pytest.raises(appointments.SchedulingError, match="ya no está disponible"):
-        await book(tenant, contact, local(15, 9, 30))
+        await book(company, contact, local(15, 9, 30))
 
 
 async def test_simultaneous_bookings_for_the_same_time_only_one_wins():
-    tenant, contact = await clinic_and_customer()
+    company, contact = await clinic_and_customer()
 
     results = await asyncio.gather(
-        *[book(tenant, contact, local(15, 10)) for _ in range(5)], return_exceptions=True
+        *[book(company, contact, local(15, 10)) for _ in range(5)], return_exceptions=True
     )
 
     assert sum(isinstance(r, Appointment) for r in results) == 1
     assert all(isinstance(r, Appointment | appointments.SchedulingError) for r in results), results
-    assert await Appointment.scoped(tenant.id).count() == 1
-    assert await AppointmentSlot.scoped(tenant.id).count() == 3
+    assert await Appointment.scoped(company.id).count() == 1
+    assert await AppointmentSlot.scoped(company.id).count() == 3
 
 
 @pytest.mark.parametrize(
@@ -76,73 +76,73 @@ async def test_simultaneous_bookings_for_the_same_time_only_one_wins():
     ],
 )
 async def test_times_outside_the_rules_are_refused(starts_at, reason):
-    tenant, contact = await clinic_and_customer()
+    company, contact = await clinic_and_customer()
 
     with pytest.raises(appointments.SchedulingError, match=reason):
-        await book(tenant, contact, starts_at)
+        await book(company, contact, starts_at)
 
 
 async def test_reschedule_moves_the_slots():
-    tenant, contact = await clinic_and_customer()
-    appointment = await book(tenant, contact, local(15, 9))
+    company, contact = await clinic_and_customer()
+    appointment = await book(company, contact, local(15, 9))
 
-    moved = await appointments.reschedule(tenant.id, appointment.id, local(15, 10))
+    moved = await appointments.reschedule(company.id, appointment.id, local(15, 10))
 
     assert moved.status == "rescheduled"
     assert moved.starts_at == local(15, 10)
-    other = await book(tenant, contact, local(15, 9), service_id="checkup")
+    other = await book(company, contact, local(15, 9), service_id="checkup")
     assert other.starts_at == local(15, 9)
 
 
 async def test_reschedule_to_a_taken_time_keeps_the_original():
-    tenant, contact = await clinic_and_customer()
-    first = await book(tenant, contact, local(15, 9))
-    await book(tenant, contact, local(15, 10))
+    company, contact = await clinic_and_customer()
+    first = await book(company, contact, local(15, 9))
+    await book(company, contact, local(15, 10))
 
     with pytest.raises(appointments.SchedulingError):
-        await appointments.reschedule(tenant.id, first.id, local(15, 10))
+        await appointments.reschedule(company.id, first.id, local(15, 10))
 
     assert (await Appointment.get(first.id)).starts_at == local(15, 9)
-    assert await AppointmentSlot.scoped(tenant.id).count() == 6
+    assert await AppointmentSlot.scoped(company.id).count() == 6
 
 
 async def test_cancel_frees_the_time():
-    tenant, contact = await clinic_and_customer()
-    appointment = await book(tenant, contact, local(15, 9))
+    company, contact = await clinic_and_customer()
+    appointment = await book(company, contact, local(15, 9))
 
-    cancelled = await appointments.cancel(tenant.id, appointment.id)
+    cancelled = await appointments.cancel(company.id, appointment.id)
 
     assert cancelled.status == "cancelled"
-    assert await AppointmentSlot.scoped(tenant.id).count() == 0
-    await book(tenant, contact, local(15, 9))
+    assert await AppointmentSlot.scoped(company.id).count() == 0
+    await book(company, contact, local(15, 9))
 
 
 async def test_cancelled_appointments_cannot_be_moved():
-    tenant, contact = await clinic_and_customer()
-    appointment = await book(tenant, contact, local(15, 9))
-    await appointments.cancel(tenant.id, appointment.id)
+    company, contact = await clinic_and_customer()
+    appointment = await book(company, contact, local(15, 9))
+    await appointments.cancel(company.id, appointment.id)
 
     with pytest.raises(appointments.SchedulingError):
-        await appointments.reschedule(tenant.id, appointment.id, local(15, 10))
+        await appointments.reschedule(company.id, appointment.id, local(15, 10))
 
 
 async def test_customer_actions_only_reach_their_own_appointments():
-    tenant, contact = await clinic_and_customer()
-    other = (await customer_writes(tenant, wa_id="573000000000", name="Otro")).contact
-    appointment = await book(tenant, other, local(15, 9))
+    company, contact = await clinic_and_customer()
+    other = (await customer_writes(company, wa_id="573000000000", name="Otro")).contact
+    appointment = await book(company, other, local(15, 9))
 
     with pytest.raises(NotFound):
-        await appointments.cancel(tenant.id, appointment.id, contact_id=contact.id)
+        await appointments.cancel(company.id, appointment.id, contact_id=contact.id)
 
 
 async def test_upcoming_and_attended_for_a_contact(monkeypatch):
-    tenant, contact = await clinic_and_customer()
-    past = await book(tenant, contact, local(14, 9))
-    future = await book(tenant, contact, local(19, 9))
+    company, contact = await clinic_and_customer()
+    past = await book(company, contact, local(14, 9))
+    future = await book(company, contact, local(19, 9))
     freeze(monkeypatch, local(16, 12))
 
-    upcoming = await appointments.upcoming_for_contact(tenant.id, contact.id)
+    upcoming = await appointments.upcoming_for_contact(company.id, contact.id)
 
     assert [a.id for a in upcoming] == [future.id]
-    assert await appointments.attended_count(tenant.id, contact.id) == 1
+    assert await appointments.attended_count(company.id, contact.id) == 1
     assert past.id != future.id

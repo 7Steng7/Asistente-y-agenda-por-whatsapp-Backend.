@@ -28,7 +28,7 @@ async def get_current_user(
     session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
 ) -> CurrentUser:
     user = await authenticate(session_token)
-    await rate_limit.hit(f"tenant:{user.tenant_id}", limit=600, window_seconds=60)
+    await rate_limit.hit(f"company:{user.company_id}", limit=600, window_seconds=60)
     return user
 
 

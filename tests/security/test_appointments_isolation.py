@@ -24,9 +24,9 @@ async def two_businesses():
 async def test_the_same_time_can_be_booked_in_two_businesses():
     clinic, clinic_contact, salon, salon_contact = await two_businesses()
 
-    for tenant, contact in ((clinic, clinic_contact), (salon, salon_contact)):
+    for company, contact in ((clinic, clinic_contact), (salon, salon_contact)):
         await appointments.book(
-            tenant.id,
+            company.id,
             contact_id=contact.id,
             service_id="cleaning",
             starts_at=local(15, 9),

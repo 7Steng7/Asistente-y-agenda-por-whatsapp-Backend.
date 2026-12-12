@@ -27,8 +27,8 @@ def ask() -> dict[str, str]:
 async def create(answers: dict[str, str]) -> None:
     client = await init_db(get_settings())
     try:
-        tenant, owner = await service.create_tenant_with_owner(**answers)
-        print(f"Listo: {tenant.name} ({tenant.id}), dueño {owner.email}.")
+        company, owner = await service.create_company_with_owner(**answers)
+        print(f"Listo: {company.name} ({company.id}), dueño {owner.email}.")
     except AppError as exc:
         print(f"No se creó: {exc.detail or exc}")
     finally:

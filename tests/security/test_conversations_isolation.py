@@ -1,11 +1,11 @@
 from httpx import AsyncClient
 
-from tests.factories import PASSWORD, customer_writes, make_tenant_with_owner
+from tests.factories import PASSWORD, customer_writes, make_company_with_owner
 
 
 async def test_a_business_cannot_read_or_change_another_business_conversations(client: AsyncClient):
-    clinic, _ = await make_tenant_with_owner()
-    vet, _ = await make_tenant_with_owner(business="Veterinaria Dos", email="vet@example.com")
+    clinic, _ = await make_company_with_owner()
+    vet, _ = await make_company_with_owner(business="Veterinaria Dos", email="vet@example.com")
     foreign = str((await customer_writes(vet, "Mi perro está enfermo")).conversation.id)
     await customer_writes(clinic, "Hola clínica")
 

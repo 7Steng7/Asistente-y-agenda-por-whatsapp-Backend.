@@ -28,10 +28,10 @@ def claude(monkeypatch) -> FakeClaude:
 
 
 async def chat(content="Quiero una limpieza el martes"):
-    tenant, _ = await make_clinic()
-    incoming = await customer_writes(tenant, content)
+    company, _ = await make_clinic()
+    incoming = await customer_writes(company, content)
     await incoming.contact.set({Contact.privacy_notice_sent_at: NOW})
-    return tenant, incoming
+    return company, incoming
 
 
 def system_text(request) -> str:
@@ -39,9 +39,9 @@ def system_text(request) -> str:
 
 
 async def test_offers_scheduling_tools_and_knows_the_services(claude):
-    tenant, incoming = await chat()
+    company, incoming = await chat()
     await appointments.book(
-        tenant.id,
+        company.id,
         contact_id=incoming.contact.id,
         service_id="checkup",
         starts_at=local(19, 9),
@@ -49,7 +49,7 @@ async def test_offers_scheduling_tools_and_knows_the_services(claude):
     )
     claude.will(says("Hola"))
 
-    await assistant.reply(tenant.id, incoming.conversation.id)
+    await assistant.reply(company.id, incoming.conversation.id)
 
     request = claude.requests[0]
     names = {tool["name"] for tool in request["tools"]}
@@ -61,13 +61,13 @@ async def test_offers_scheduling_tools_and_knows_the_services(claude):
 
 
 async def test_check_availability_lists_local_times(claude):
-    tenant, incoming = await chat()
+    company, incoming = await chat()
     claude.will(
         calls("check_availability", service_id="cleaning", date="2026-12-15"),
         says("Tengo estos horarios..."),
     )
 
-    await assistant.reply(tenant.id, incoming.conversation.id)
+    await assistant.reply(company.id, incoming.conversation.id)
 
     [result] = claude.tool_results(1)
     assert result["is_error"] is False
@@ -75,50 +75,50 @@ async def test_check_availability_lists_local_times(claude):
 
 
 async def test_cannot_confirm_in_the_same_turn_it_proposed(claude):
-    tenant, incoming = await chat()
+    company, incoming = await chat()
     claude.will(
         calls("propose_booking", service_id="cleaning", starts_at="2026-12-15T09:00"),
         calls("confirm_proposal"),
         says("¿Confirmas la cita?"),
     )
 
-    await assistant.reply(tenant.id, incoming.conversation.id)
+    await assistant.reply(company.id, incoming.conversation.id)
 
     [result] = claude.tool_results(2)
     assert result["is_error"] is True
     assert "confirme" in result["content"]
-    assert await Appointment.scoped(tenant.id).count() == 0
+    assert await Appointment.scoped(company.id).count() == 0
 
 
 async def test_books_after_the_customer_confirms(claude, events):
-    tenant, incoming = await chat()
+    company, incoming = await chat()
     conversation_id = incoming.conversation.id
     claude.will(
         calls("propose_booking", service_id="cleaning", starts_at="2026-12-15T09:00"),
         says("Te propongo martes 15 a las 9:00. ¿Confirmas?"),
     )
-    await assistant.reply(tenant.id, conversation_id)
-    await customer_writes(tenant, "Sí, confirmo")
+    await assistant.reply(company.id, conversation_id)
+    await customer_writes(company, "Sí, confirmo")
     claude.will(calls("confirm_proposal"), says("¡Listo! Quedó agendada."))
 
-    await assistant.reply(tenant.id, conversation_id)
+    await assistant.reply(company.id, conversation_id)
 
-    [appointment] = await Appointment.scoped(tenant.id).to_list()
+    [appointment] = await Appointment.scoped(company.id).to_list()
     assert appointment.starts_at == local(15, 9)
     assert appointment.created_by == "assistant"
     assert appointment.conversation_id == conversation_id
-    conversation = await conversations.get_conversation(tenant.id, conversation_id)
+    conversation = await conversations.get_conversation(company.id, conversation_id)
     assert conversation.outcome == "appointment_created"
     assert conversation.proposal is None
-    messages = await conversations.recent_messages(tenant.id, conversation_id)
+    messages = await conversations.recent_messages(company.id, conversation_id)
     assert any(m.author == "system" and "Cita agendada" in m.content for m in messages)
 
 
 async def test_proposing_a_taken_time_fails(claude):
-    tenant, incoming = await chat()
-    other = (await customer_writes(tenant, wa_id="573000000000", name="Otro")).contact
+    company, incoming = await chat()
+    other = (await customer_writes(company, wa_id="573000000000", name="Otro")).contact
     await appointments.book(
-        tenant.id,
+        company.id,
         contact_id=other.id,
         service_id="cleaning",
         starts_at=local(15, 9),
@@ -129,37 +129,37 @@ async def test_proposing_a_taken_time_fails(claude):
         says("Ese horario no está libre."),
     )
 
-    await assistant.reply(tenant.id, incoming.conversation.id)
+    await assistant.reply(company.id, incoming.conversation.id)
 
     [result] = claude.tool_results(1)
     assert result["is_error"] is True
-    conversation = await conversations.get_conversation(tenant.id, incoming.conversation.id)
+    conversation = await conversations.get_conversation(company.id, incoming.conversation.id)
     assert conversation.proposal is None
 
 
 async def test_old_proposals_cannot_be_confirmed(claude, monkeypatch):
-    tenant, incoming = await chat()
+    company, incoming = await chat()
     claude.will(
         calls("propose_booking", service_id="cleaning", starts_at="2026-12-15T09:00"),
         says("¿Confirmas?"),
     )
-    await assistant.reply(tenant.id, incoming.conversation.id)
+    await assistant.reply(company.id, incoming.conversation.id)
     freeze(monkeypatch, NOW + timedelta(minutes=31))
-    await customer_writes(tenant, "sí")
+    await customer_writes(company, "sí")
     claude.will(calls("confirm_proposal"), says("Esa propuesta venció."))
 
-    await assistant.reply(tenant.id, incoming.conversation.id)
+    await assistant.reply(company.id, incoming.conversation.id)
 
     [result] = claude.tool_results(3)  # second reply, after confirm_proposal
     assert result["is_error"] is True
     assert "venció" in result["content"]
-    assert await Appointment.scoped(tenant.id).count() == 0
+    assert await Appointment.scoped(company.id).count() == 0
 
 
 async def test_cancels_after_confirmation(claude):
-    tenant, incoming = await chat("Quiero cancelar mi cita")
+    company, incoming = await chat("Quiero cancelar mi cita")
     appointment = await appointments.book(
-        tenant.id,
+        company.id,
         contact_id=incoming.contact.id,
         service_id="cleaning",
         starts_at=local(15, 9),
@@ -169,21 +169,21 @@ async def test_cancels_after_confirmation(claude):
         calls("propose_cancellation", appointment_id=str(appointment.id)),
         says("¿Confirmas que la cancelo?"),
     )
-    await assistant.reply(tenant.id, incoming.conversation.id)
-    await customer_writes(tenant, "Sí")
+    await assistant.reply(company.id, incoming.conversation.id)
+    await customer_writes(company, "Sí")
     claude.will(calls("confirm_proposal"), says("Cancelada."))
 
-    await assistant.reply(tenant.id, incoming.conversation.id)
+    await assistant.reply(company.id, incoming.conversation.id)
 
     assert (await Appointment.get(appointment.id)).status == "cancelled"
-    conversation = await conversations.get_conversation(tenant.id, incoming.conversation.id)
+    conversation = await conversations.get_conversation(company.id, incoming.conversation.id)
     assert conversation.outcome == "appointment_cancelled"
 
 
 async def test_reschedules_after_confirmation(claude):
-    tenant, incoming = await chat("¿Puedo mover mi cita?")
+    company, incoming = await chat("¿Puedo mover mi cita?")
     appointment = await appointments.book(
-        tenant.id,
+        company.id,
         contact_id=incoming.contact.id,
         service_id="cleaning",
         starts_at=local(15, 9),
@@ -195,11 +195,11 @@ async def test_reschedules_after_confirmation(claude):
         ),
         says("¿La paso a las 10:00?"),
     )
-    await assistant.reply(tenant.id, incoming.conversation.id)
-    await customer_writes(tenant, "Sí")
+    await assistant.reply(company.id, incoming.conversation.id)
+    await customer_writes(company, "Sí")
     claude.will(calls("confirm_proposal"), says("Movida."))
 
-    await assistant.reply(tenant.id, incoming.conversation.id)
+    await assistant.reply(company.id, incoming.conversation.id)
 
     moved = await Appointment.get(appointment.id)
     assert moved.starts_at == local(15, 10)
@@ -207,22 +207,22 @@ async def test_reschedules_after_confirmation(claude):
 
 
 async def test_cannot_touch_another_customer_appointment(claude):
-    tenant, incoming = await chat("Cancela la cita")
-    other = (await customer_writes(tenant, wa_id="573000000000", name="Otro")).contact
+    company, incoming = await chat("Cancela la cita")
+    other = (await customer_writes(company, wa_id="573000000000", name="Otro")).contact
     appointment = await appointments.book(
-        tenant.id,
+        company.id,
         contact_id=other.id,
         service_id="cleaning",
         starts_at=local(15, 9),
         created_by="staff",
     )
-    await customer_writes(tenant, "Cancela la cita")  # back to the first customer's turn
+    await customer_writes(company, "Cancela la cita")  # back to the first customer's turn
     claude.will(
         calls("propose_cancellation", appointment_id=str(appointment.id)),
         says("No encuentro esa cita."),
     )
 
-    await assistant.reply(tenant.id, incoming.conversation.id)
+    await assistant.reply(company.id, incoming.conversation.id)
 
     [result] = claude.tool_results(1)
     assert result["is_error"] is True

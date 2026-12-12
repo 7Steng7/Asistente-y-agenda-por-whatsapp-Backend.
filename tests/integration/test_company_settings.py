@@ -1,7 +1,7 @@
 import pytest
 
-from app.modules.tenants.models import Tenant
-from tests.factories import PASSWORD, RECEPTION_PASSWORD, make_reception, make_tenant_with_owner
+from app.modules.companies.models import Company
+from tests.factories import PASSWORD, RECEPTION_PASSWORD, make_company_with_owner, make_reception
 from tests.panel import logged_in
 
 pytestmark = pytest.mark.usefixtures("database")
@@ -12,15 +12,15 @@ RECEPTION = ("camila@example.com", RECEPTION_PASSWORD)
 
 @pytest.fixture
 async def clinic():
-    tenant, _ = await make_tenant_with_owner(phone_number_id="1111")
-    await make_reception(tenant)
-    return tenant
+    company, _ = await make_company_with_owner(phone_number_id="1111")
+    await make_reception(company)
+    return company
 
 
 async def test_both_roles_can_read_the_settings(clinic):
     for who in (OWNER, RECEPTION):
         async with logged_in(*who) as http:
-            settings = (await http.get("/api/v1/tenant")).json()
+            settings = (await http.get("/api/v1/company")).json()
         assert settings["name"] == "Clínica Dental Ejemplo"
         assert settings["timezone"] == "America/Bogota"
         assert settings["whatsapp_connected"] is True
@@ -31,7 +31,7 @@ async def test_both_roles_can_read_the_settings(clinic):
 async def test_owner_updates_the_settings(clinic):
     async with logged_in(*OWNER) as http:
         response = await http.patch(
-            "/api/v1/tenant",
+            "/api/v1/company",
             json={
                 "about": "Consultorio en Chapinero.",
                 "faqs": [{"question": "¿Aceptan tarjeta?", "answer": "Sí."}],
@@ -44,7 +44,7 @@ async def test_owner_updates_the_settings(clinic):
         service_id = response.json()["services"][0]["id"]
 
         renamed = await http.patch(
-            "/api/v1/tenant",
+            "/api/v1/company",
             json={
                 "services": [{"id": service_id, "name": "Limpieza dental", "duration_minutes": 45}]
             },
@@ -53,7 +53,7 @@ async def test_owner_updates_the_settings(clinic):
     settings = renamed.json()
     assert settings["services"][0]["id"] == service_id  # existing ids are kept
     assert settings["about"] == "Consultorio en Chapinero."  # untouched fields stay
-    stored = await Tenant.get(clinic.id)
+    stored = await Company.get(clinic.id)
     assert stored.services[0].name == "Limpieza dental"
     assert stored.opening_hours["monday"][0].start == "08:00"
     assert stored.booking.min_notice_minutes == 120
@@ -61,7 +61,7 @@ async def test_owner_updates_the_settings(clinic):
 
 async def test_reception_cannot_change_the_settings(clinic):
     async with logged_in(*RECEPTION) as http:
-        response = await http.patch("/api/v1/tenant", json={"about": "otro"})
+        response = await http.patch("/api/v1/company", json={"about": "otro"})
 
     assert response.status_code == 403
 
@@ -93,7 +93,7 @@ async def test_reception_cannot_change_the_settings(clinic):
 )
 async def test_invalid_settings_are_rejected(clinic, body):
     async with logged_in(*OWNER) as http:
-        response = await http.patch("/api/v1/tenant", json=body)
+        response = await http.patch("/api/v1/company", json=body)
 
     assert response.status_code == 422
-    assert (await Tenant.get(clinic.id)).whatsapp_phone_number_id == "1111"
+    assert (await Company.get(clinic.id)).whatsapp_phone_number_id == "1111"

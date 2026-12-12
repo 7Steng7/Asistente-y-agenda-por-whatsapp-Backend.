@@ -7,7 +7,7 @@ from app.modules.knowledge import service as knowledge
 from app.modules.knowledge import voyage
 from app.modules.knowledge.models import KnowledgeChunk, KnowledgeEntry
 from app.workers import jobs as worker_jobs
-from tests.factories import as_current, make_reception, make_tenant_with_owner
+from tests.factories import as_current, make_company_with_owner, make_reception
 from tests.fake_voyage import FakeVoyage
 
 pytestmark = pytest.mark.usefixtures("database")
@@ -28,14 +28,14 @@ def voyage_api(monkeypatch) -> FakeVoyage:
 
 async def add_and_index(owner, title, content):
     entry = await knowledge.create_entry(as_current(owner), title, content)
-    await worker_jobs.index_knowledge({}, tenant_id=str(entry.tenant_id), entry_id=str(entry.id))
+    await worker_jobs.index_knowledge({}, company_id=str(entry.company_id), entry_id=str(entry.id))
     return await KnowledgeEntry.get(entry.id)
 
 
-async def search_until_found(tenant_id, query, expected=1):
+async def search_until_found(company_id, query, expected=1):
     """Atlas updates the vector index a moment after the write."""
     for _ in range(100):
-        hits = await knowledge.search(tenant_id, query)
+        hits = await knowledge.search(company_id, query)
         if len(hits.chunks) >= expected:
             return hits
         await asyncio.sleep(0.2)
@@ -43,19 +43,19 @@ async def search_until_found(tenant_id, query, expected=1):
 
 
 async def test_new_entries_wait_for_the_worker(jobs):
-    tenant, owner = await make_tenant_with_owner()
+    company, owner = await make_company_with_owner()
 
     entry = await knowledge.create_entry(as_current(owner), "Cancelaciones", POLICY)
 
     assert entry.status == "pending"
     assert jobs.named("index_knowledge") == [
-        {"tenant_id": str(tenant.id), "entry_id": str(entry.id)}
+        {"company_id": str(company.id), "entry_id": str(entry.id)}
     ]
 
 
 async def test_reception_can_add_entries_too():
-    tenant, _ = await make_tenant_with_owner()
-    reception = await make_reception(tenant)
+    company, _ = await make_company_with_owner()
+    reception = await make_reception(company)
 
     entry = await knowledge.create_entry(as_current(reception), "Parqueadero", PARKING)
 
@@ -63,14 +63,14 @@ async def test_reception_can_add_entries_too():
 
 
 async def test_worker_stores_chunks_with_document_embeddings(voyage_api):
-    tenant, owner = await make_tenant_with_owner()
+    company, owner = await make_company_with_owner()
 
     entry = await add_and_index(owner, "Cancelaciones", POLICY)
 
     assert entry.status == "ready"
     assert entry.chunk_count == 1
     assert entry.embedding_tokens > 0
-    [chunk] = await KnowledgeChunk.scoped(tenant.id).to_list()
+    [chunk] = await KnowledgeChunk.scoped(company.id).to_list()
     assert chunk.title == "Cancelaciones"
     assert len(chunk.embedding) == 1024
     [request] = voyage_api.requests
@@ -81,11 +81,11 @@ async def test_worker_stores_chunks_with_document_embeddings(voyage_api):
 
 
 async def test_search_finds_the_closest_chunk(voyage_api):
-    tenant, owner = await make_tenant_with_owner()
+    company, owner = await make_company_with_owner()
     await add_and_index(owner, "Cancelaciones", POLICY)
     await add_and_index(owner, "Parqueadero", PARKING)
 
-    hits = await search_until_found(tenant.id, "¿Tienen parqueadero para pacientes?", expected=2)
+    hits = await search_until_found(company.id, "¿Tienen parqueadero para pacientes?", expected=2)
 
     assert hits.chunks[0].title == "Parqueadero"
     assert voyage_api.requests[-1]["body"]["input_type"] == "query"
@@ -93,7 +93,7 @@ async def test_search_finds_the_closest_chunk(voyage_api):
 
 
 async def test_rejected_by_voyage_marks_the_entry_failed(voyage_api):
-    _, owner = await make_tenant_with_owner()
+    _, owner = await make_company_with_owner()
     voyage_api.status = 400
 
     entry = await add_and_index(owner, "Cancelaciones", POLICY)
@@ -102,10 +102,10 @@ async def test_rejected_by_voyage_marks_the_entry_failed(voyage_api):
 
 
 async def test_voyage_outage_is_retried_and_then_marked_failed(voyage_api):
-    _, owner = await make_tenant_with_owner()
+    _, owner = await make_company_with_owner()
     voyage_api.status = 503
     entry = await knowledge.create_entry(as_current(owner), "Cancelaciones", POLICY)
-    args = {"tenant_id": str(entry.tenant_id), "entry_id": str(entry.id)}
+    args = {"company_id": str(entry.company_id), "entry_id": str(entry.id)}
 
     with pytest.raises(voyage.TemporaryError):
         await worker_jobs.index_knowledge({}, **args)
@@ -119,39 +119,39 @@ async def test_voyage_outage_is_retried_and_then_marked_failed(voyage_api):
 
 
 async def test_deleting_an_entry_removes_its_chunks(voyage_api):
-    tenant, owner = await make_tenant_with_owner()
+    company, owner = await make_company_with_owner()
     entry = await add_and_index(owner, "Cancelaciones", POLICY)
 
     await knowledge.delete_entry(as_current(owner), entry.id)
 
     assert await KnowledgeEntry.get(entry.id) is None
-    assert await KnowledgeChunk.scoped(tenant.id).count() == 0
+    assert await KnowledgeChunk.scoped(company.id).count() == 0
 
 
 async def test_an_entry_deleted_before_indexing_is_skipped(voyage_api):
-    _, owner = await make_tenant_with_owner()
+    _, owner = await make_company_with_owner()
     entry = await knowledge.create_entry(as_current(owner), "Cancelaciones", POLICY)
     await knowledge.delete_entry(as_current(owner), entry.id)
 
-    await worker_jobs.index_knowledge({}, tenant_id=str(entry.tenant_id), entry_id=str(entry.id))
+    await worker_jobs.index_knowledge({}, company_id=str(entry.company_id), entry_id=str(entry.id))
 
     assert voyage_api.requests == []
 
 
 async def test_has_ready_entries_only_after_indexing(voyage_api):
-    tenant, owner = await make_tenant_with_owner()
+    company, owner = await make_company_with_owner()
     entry = await knowledge.create_entry(as_current(owner), "Cancelaciones", POLICY)
-    assert await knowledge.has_ready_entries(tenant.id) is False
+    assert await knowledge.has_ready_entries(company.id) is False
 
-    await worker_jobs.index_knowledge({}, tenant_id=str(tenant.id), entry_id=str(entry.id))
+    await worker_jobs.index_knowledge({}, company_id=str(company.id), entry_id=str(entry.id))
 
-    assert await knowledge.has_ready_entries(tenant.id) is True
+    assert await knowledge.has_ready_entries(company.id) is True
 
 
 async def test_search_returns_nothing_while_the_index_is_being_built(voyage_api, monkeypatch):
     from pymongo.errors import OperationFailure
 
-    tenant, _ = await make_tenant_with_owner()
+    company, _ = await make_company_with_owner()
 
     async def building(*args, **kwargs):
         raise OperationFailure("cannot query vector index while in state INITIAL_SYNC", 8)
@@ -159,6 +159,6 @@ async def test_search_returns_nothing_while_the_index_is_being_built(voyage_api,
     collection = KnowledgeChunk.get_pymongo_collection()
     monkeypatch.setattr(type(collection), "aggregate", building)
 
-    hits = await knowledge.search(tenant.id, "parqueadero")
+    hits = await knowledge.search(company.id, "parqueadero")
 
     assert hits.chunks == []

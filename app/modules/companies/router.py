@@ -6,10 +6,12 @@ from fastapi import APIRouter, Depends, Request, status
 from app.core import rate_limit
 from app.modules.auth.dependencies import CurrentUserDep, get_current_user, require_role
 from app.modules.auth.schemas import CurrentUser
-from app.modules.tenants import service, team
-from app.modules.tenants.models import Faq
-from app.modules.tenants.schemas import (
+from app.modules.companies import service, team
+from app.modules.companies.models import Faq
+from app.modules.companies.schemas import (
     AcceptInvitationIn,
+    CompanyPatch,
+    CompanySettingsOut,
     FaqCreate,
     FaqSuggestionOut,
     InvitationCreated,
@@ -17,30 +19,28 @@ from app.modules.tenants.schemas import (
     MemberOut,
     MemberPatch,
     TeamOut,
-    TenantPatch,
-    TenantSettingsOut,
 )
 
 Owner = Annotated[CurrentUser, Depends(require_role("owner"))]
 
-router = APIRouter(prefix="/tenant", tags=["tenant"], dependencies=[Depends(get_current_user)])
+router = APIRouter(prefix="/company", tags=["company"], dependencies=[Depends(get_current_user)])
 team_router = APIRouter(prefix="/team", tags=["team"], dependencies=[Depends(get_current_user)])
 invitation_router = APIRouter(prefix="/auth/invitations", tags=["auth"])
 
 
 @router.get("", summary="Business settings")
-async def get_settings(user: CurrentUserDep) -> TenantSettingsOut:
-    return await service.get_settings(user.tenant_id)
+async def get_settings(user: CurrentUserDep) -> CompanySettingsOut:
+    return await service.get_settings(user.company_id)
 
 
 @router.patch("", summary="Change business settings (owner)")
-async def update_settings(body: TenantPatch, user: Owner) -> TenantSettingsOut:
+async def update_settings(body: CompanyPatch, user: Owner) -> CompanySettingsOut:
     return await service.update_settings(user, body)
 
 
 @router.get("/faq-suggestions", summary="Questions the assistant could not answer")
 async def faq_suggestions(user: CurrentUserDep) -> list[FaqSuggestionOut]:
-    return await service.faq_suggestions(user.tenant_id)
+    return await service.faq_suggestions(user.company_id)
 
 
 @router.post("/faq-suggestions/{suggestion_id}/dismiss", status_code=status.HTTP_204_NO_CONTENT)
@@ -55,7 +55,7 @@ async def add_faq(body: FaqCreate, user: CurrentUserDep) -> Faq:
 
 @team_router.get("", summary="Members and pending invitations (owner)")
 async def list_team(user: Owner) -> TeamOut:
-    return await team.list_team(user.tenant_id)
+    return await team.list_team(user.company_id)
 
 
 @team_router.post("/invitations", status_code=status.HTTP_201_CREATED)

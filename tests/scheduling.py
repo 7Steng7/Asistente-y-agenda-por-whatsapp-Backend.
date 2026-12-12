@@ -3,8 +3,8 @@
 from datetime import UTC, datetime
 
 from app.core import clock
-from app.modules.tenants.models import Tenant
-from tests.factories import make_tenant_with_owner
+from app.modules.companies.models import Company
+from tests.factories import make_company_with_owner
 
 # Monday 2026-12-14, 07:00 in Bogotá (UTC-5).
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
@@ -25,17 +25,17 @@ def freeze(monkeypatch, now: datetime = NOW) -> None:
 
 
 async def make_clinic(business="Clínica Dental Ejemplo", email="laura@example.com"):
-    tenant, owner = await make_tenant_with_owner(business, email)
-    tenant = Tenant.model_validate(
+    company, owner = await make_company_with_owner(business, email)
+    company = Company.model_validate(
         {
-            **tenant.model_dump(by_alias=True),
+            **company.model_dump(by_alias=True),
             "timezone": "America/Bogota",
             "opening_hours": HOURS,
             "services": SERVICES,
         }
     )
-    await tenant.save()
-    return tenant, owner
+    await company.save()
+    return company, owner
 
 
 def local(day: int, hour: int, minute: int = 0) -> datetime:

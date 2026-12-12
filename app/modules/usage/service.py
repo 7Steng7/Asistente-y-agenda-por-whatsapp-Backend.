@@ -10,7 +10,7 @@ from pymongo import ReturnDocument
 from app.core import clock, events
 from app.core.errors import NotFound
 from app.modules.assistant import llm
-from app.modules.tenants.models import Tenant
+from app.modules.companies.models import Company
 from app.modules.usage.models import UsageMonth
 from app.modules.usage.schemas import MonthOut, UsageOut
 
@@ -18,23 +18,23 @@ WARNING_SHARE = 0.8
 VOYAGE_PRICE = 0.02  # USD per million tokens, voyage-4-lite (ADR 0017)
 
 
-async def _tenant(tenant_id: PydanticObjectId) -> Tenant:
-    tenant = await Tenant.get(tenant_id)
-    if tenant is None:
+async def _company(company_id: PydanticObjectId) -> Company:
+    company = await Company.get(company_id)
+    if company is None:
         raise NotFound("El negocio no existe.")
-    return tenant
+    return company
 
 
-def month_key(tenant: Tenant, now: datetime | None = None) -> str:
-    local = (now or clock.utcnow()).astimezone(ZoneInfo(tenant.timezone))
+def month_key(company: Company, now: datetime | None = None) -> str:
+    local = (now or clock.utcnow()).astimezone(ZoneInfo(company.timezone))
     return f"{local:%Y-%m}"
 
 
 async def record_claude(
-    tenant_id: PydanticObjectId, model: str, input_tokens: int, output_tokens: int, cache_read: int
+    company_id: PydanticObjectId, model: str, input_tokens: int, output_tokens: int, cache_read: int
 ) -> None:
     await _add(
-        tenant_id,
+        company_id,
         cost=llm.cost_usd(model, input_tokens, output_tokens, cache_read),
         claude_input_tokens=input_tokens,
         claude_output_tokens=output_tokens,
@@ -42,30 +42,30 @@ async def record_claude(
     )
 
 
-async def record_embeddings(tenant_id: PydanticObjectId, tokens: int) -> None:
+async def record_embeddings(company_id: PydanticObjectId, tokens: int) -> None:
     if tokens:
-        await _add(tenant_id, cost=tokens * VOYAGE_PRICE / 1_000_000, embedding_tokens=tokens)
+        await _add(company_id, cost=tokens * VOYAGE_PRICE / 1_000_000, embedding_tokens=tokens)
 
 
-async def count_reply(tenant_id: PydanticObjectId) -> None:
-    await _add(tenant_id, cost=0.0, replies=1)
+async def count_reply(company_id: PydanticObjectId) -> None:
+    await _add(company_id, cost=0.0, replies=1)
 
 
-async def _add(tenant_id: PydanticObjectId, *, cost: float, **counters: int) -> None:
-    tenant = await _tenant(tenant_id)
+async def _add(company_id: PydanticObjectId, *, cost: float, **counters: int) -> None:
+    company = await _company(company_id)
     now = clock.utcnow()
     month = await UsageMonth.get_pymongo_collection().find_one_and_update(
-        {"tenant_id": tenant_id, "month": month_key(tenant, now)},
+        {"company_id": company_id, "month": month_key(company, now)},
         {"$inc": {"cost_usd": cost, **counters}, "$set": {"updated_at": now}},
         upsert=True,
         return_document=ReturnDocument.AFTER,
     )
-    await _maybe_alert(tenant, month, cost, now)
+    await _maybe_alert(company, month, cost, now)
 
 
-async def _maybe_alert(tenant: Tenant, month: dict[str, Any], cost: float, now: datetime) -> None:
+async def _maybe_alert(company: Company, month: dict[str, Any], cost: float, now: datetime) -> None:
     """Each threshold is announced once a month, by whichever write crosses it."""
-    budget = tenant.ai_monthly_budget_usd
+    budget = company.ai_monthly_budget_usd
     if cost <= 0 or budget <= 0:
         return
     for share, field, kind in (
@@ -77,15 +77,15 @@ async def _maybe_alert(tenant: Tenant, month: dict[str, Any], cost: float, now: 
                 {"_id": month["_id"], field: None}, {"$set": {field: now}}
             )
             if claimed.modified_count:
-                await events.publish(tenant.id, {"type": kind, "month": month["month"]})
+                await events.publish(company.id, {"type": kind, "month": month["month"]})
 
 
-async def is_exhausted(tenant_id: PydanticObjectId) -> bool:
-    tenant = await _tenant(tenant_id)
+async def is_exhausted(company_id: PydanticObjectId) -> bool:
+    company = await _company(company_id)
     month = await UsageMonth.scoped(
-        tenant_id, UsageMonth.month == month_key(tenant)
+        company_id, UsageMonth.month == month_key(company)
     ).first_or_none()
-    return month is not None and month.cost_usd >= tenant.ai_monthly_budget_usd
+    return month is not None and month.cost_usd >= company.ai_monthly_budget_usd
 
 
 def _month_out(month: UsageMonth | None, key: str, budget: float) -> MonthOut:
@@ -107,12 +107,12 @@ def _month_out(month: UsageMonth | None, key: str, budget: float) -> MonthOut:
     )
 
 
-async def overview(tenant_id: PydanticObjectId) -> UsageOut:
-    tenant = await _tenant(tenant_id)
-    key = month_key(tenant)
-    months = await UsageMonth.scoped(tenant_id).sort(-UsageMonth.month).limit(12).to_list()
+async def overview(company_id: PydanticObjectId) -> UsageOut:
+    company = await _company(company_id)
+    key = month_key(company)
+    months = await UsageMonth.scoped(company_id).sort(-UsageMonth.month).limit(12).to_list()
     current = next((m for m in months if m.month == key), None)
-    budget = tenant.ai_monthly_budget_usd
+    budget = company.ai_monthly_budget_usd
     return UsageOut(
         current=_month_out(current, key, budget),
         history=[_month_out(m, m.month, budget) for m in months],

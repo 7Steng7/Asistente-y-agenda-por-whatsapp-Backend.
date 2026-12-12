@@ -6,8 +6,8 @@ from httpx import AsyncClient
 
 from app.core.clock import utcnow
 from app.modules.auth.models import User
-from app.modules.tenants.models import Invitation
-from tests.factories import PASSWORD, RECEPTION_PASSWORD, make_reception, make_tenant_with_owner
+from app.modules.companies.models import Invitation
+from tests.factories import PASSWORD, RECEPTION_PASSWORD, make_company_with_owner, make_reception
 from tests.panel import logged_in
 
 pytestmark = pytest.mark.usefixtures("database")
@@ -26,7 +26,7 @@ async def invite(http: AsyncClient, email="diego@example.com", role="reception")
 
 
 async def test_invitation_link_creates_the_account(client: AsyncClient):
-    tenant, _ = await make_tenant_with_owner()
+    company, _ = await make_company_with_owner()
     async with logged_in(*OWNER) as http:
         token = await invite(http)
         team = (await http.get("/api/v1/team")).json()
@@ -41,7 +41,7 @@ async def test_invitation_link_creates_the_account(client: AsyncClient):
     )
     assert accepted.status_code == 201
     user = await User.find_one(User.email == "diego@example.com")
-    assert user.tenant_id == tenant.id
+    assert user.company_id == company.id
     assert user.role == "reception"
     async with logged_in("diego@example.com", NEW_PASSWORD) as http:
         assert (await http.get("/api/v1/auth/session")).status_code == 200
@@ -53,7 +53,7 @@ async def test_invitation_link_creates_the_account(client: AsyncClient):
 
 
 async def test_expired_or_revoked_invitations_do_not_work(client: AsyncClient):
-    await make_tenant_with_owner()
+    await make_company_with_owner()
     async with logged_in(*OWNER) as http:
         expired = await invite(http, "a@example.com")
         revoked = await invite(http, "b@example.com")
@@ -72,7 +72,7 @@ async def test_expired_or_revoked_invitations_do_not_work(client: AsyncClient):
 
 
 async def test_weak_password_keeps_the_invitation_usable(client: AsyncClient):
-    await make_tenant_with_owner()
+    await make_company_with_owner()
     async with logged_in(*OWNER) as http:
         token = await invite(http)
 
@@ -87,8 +87,8 @@ async def test_weak_password_keeps_the_invitation_usable(client: AsyncClient):
 
 
 async def test_cannot_invite_an_email_that_has_an_account():
-    tenant, _ = await make_tenant_with_owner()
-    await make_reception(tenant)
+    company, _ = await make_company_with_owner()
+    await make_reception(company)
     async with logged_in(*OWNER) as http:
         response = await http.post(
             "/api/v1/team/invitations",
@@ -99,8 +99,8 @@ async def test_cannot_invite_an_email_that_has_an_account():
 
 
 async def test_reception_cannot_manage_the_team():
-    tenant, _ = await make_tenant_with_owner()
-    await make_reception(tenant)
+    company, _ = await make_company_with_owner()
+    await make_reception(company)
     async with logged_in("camila@example.com", RECEPTION_PASSWORD) as http:
         assert (await http.get("/api/v1/team")).status_code == 403
         response = await http.post(
@@ -111,8 +111,8 @@ async def test_reception_cannot_manage_the_team():
 
 
 async def test_deactivated_members_lose_access_at_once():
-    tenant, _ = await make_tenant_with_owner()
-    reception = await make_reception(tenant)
+    company, _ = await make_company_with_owner()
+    reception = await make_reception(company)
     async with logged_in("camila@example.com", RECEPTION_PASSWORD) as camila:
         async with logged_in(*OWNER) as http:
             response = await http.patch(
@@ -125,8 +125,8 @@ async def test_deactivated_members_lose_access_at_once():
 
 
 async def test_owner_can_change_a_member_role():
-    tenant, _ = await make_tenant_with_owner()
-    reception = await make_reception(tenant)
+    company, _ = await make_company_with_owner()
+    reception = await make_reception(company)
     async with logged_in(*OWNER) as http:
         response = await http.patch(f"/api/v1/team/members/{reception.id}", json={"role": "owner"})
 
@@ -134,7 +134,7 @@ async def test_owner_can_change_a_member_role():
 
 
 async def test_the_last_owner_cannot_leave(client):
-    _, owner = await make_tenant_with_owner()
+    _, owner = await make_company_with_owner()
     async with logged_in(*OWNER) as http:
         demote = await http.patch(f"/api/v1/team/members/{owner.id}", json={"role": "reception"})
         deactivate = await http.patch(f"/api/v1/team/members/{owner.id}", json={"is_active": False})
@@ -144,8 +144,8 @@ async def test_the_last_owner_cannot_leave(client):
 
 
 async def test_cannot_change_another_business_member():
-    await make_tenant_with_owner("Clínica", "laura@example.com")
-    salon, _ = await make_tenant_with_owner("Peluquería", "sofia@example.com")
+    await make_company_with_owner("Clínica", "laura@example.com")
+    salon, _ = await make_company_with_owner("Peluquería", "sofia@example.com")
     stranger = await make_reception(salon, "pedro@example.com")
     async with logged_in(*OWNER) as http:
         response = await http.patch(

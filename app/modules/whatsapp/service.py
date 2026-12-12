@@ -11,9 +11,9 @@ from app.core import queue
 from app.core.config import get_settings
 from app.core.errors import Forbidden, Unauthorized
 from app.modules.auth.schemas import CurrentUser
+from app.modules.companies.models import Company
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Conversation, Message
-from app.modules.tenants.models import Tenant
 from app.modules.whatsapp import client
 
 logger = logging.getLogger(__name__)
@@ -78,8 +78,8 @@ async def process_webhook(payload: dict[str, Any]) -> None:
 
 async def _process_value(value: dict[str, Any]) -> None:
     phone_number_id = value.get("metadata", {}).get("phone_number_id")
-    tenant = await Tenant.find_one(Tenant.whatsapp_phone_number_id == phone_number_id)
-    if tenant is None:
+    company = await Company.find_one(Company.whatsapp_phone_number_id == phone_number_id)
+    if company is None:
         logger.warning("Webhook for a phone number that no business owns")
         return
 
@@ -90,7 +90,7 @@ async def _process_value(value: dict[str, Any]) -> None:
         if not wa_id or not content:
             continue
         result = await conversations.record_incoming(
-            tenant.id,
+            company.id,
             wa_id=wa_id,
             name=names.get(wa_id),
             content=content,
@@ -102,16 +102,16 @@ async def _process_value(value: dict[str, Any]) -> None:
 
     for status in value.get("statuses", []):
         if status.get("status") in _STATUSES and status.get("id"):
-            await conversations.update_delivery(tenant.id, status["id"], status["status"])
+            await conversations.update_delivery(company.id, status["id"], status["status"])
 
 
 async def _ask_assistant(conversation: Conversation) -> None:
-    current = await conversations.get_conversation(conversation.tenant_id, conversation.id)
+    current = await conversations.get_conversation(conversation.company_id, conversation.id)
     if current.status == "bot":
         await queue.enqueue(
             "reply_to_customer",
             key=f"reply:{conversation.id}",
-            tenant_id=str(conversation.tenant_id),
+            company_id=str(conversation.company_id),
             conversation_id=str(conversation.id),
         )
 
@@ -119,32 +119,32 @@ async def _ask_assistant(conversation: Conversation) -> None:
 # --- Outgoing messages (worker) --------------------------------------------------------------
 
 
-async def deliver(tenant_id: PydanticObjectId, message_id: PydanticObjectId) -> None:
+async def deliver(company_id: PydanticObjectId, message_id: PydanticObjectId) -> None:
     """Raises client.TemporaryError so the job is retried."""
-    message = await conversations.get_message(tenant_id, message_id)
+    message = await conversations.get_message(company_id, message_id)
     if message.delivery_status != "pending":
         return  # already handled by an earlier attempt
-    conversation = await conversations.get_conversation(tenant_id, message.conversation_id)
+    conversation = await conversations.get_conversation(company_id, message.conversation_id)
     if conversation.channel == "simulator":
-        await conversations.mark_sent(tenant_id, message.id, None, status="delivered")
+        await conversations.mark_sent(company_id, message.id, None, status="delivered")
         return
-    tenant = await Tenant.get(tenant_id)
-    if tenant is None or tenant.whatsapp_phone_number_id is None:
-        await conversations.mark_failed(tenant_id, message.id)
+    company = await Company.get(company_id)
+    if company is None or company.whatsapp_phone_number_id is None:
+        await conversations.mark_failed(company_id, message.id)
         return
     try:
         wa_message_id = await client.send_text(
-            tenant.whatsapp_phone_number_id, conversation.contact.wa_id, message.content
+            company.whatsapp_phone_number_id, conversation.contact.wa_id, message.content
         )
     except client.PermanentError as exc:
         logger.warning("WhatsApp rejected a message: %s", exc)
-        await conversations.mark_failed(tenant_id, message.id)
+        await conversations.mark_failed(company_id, message.id)
         return
-    await conversations.mark_sent(tenant_id, message.id, wa_message_id)
+    await conversations.mark_sent(company_id, message.id, wa_message_id)
 
 
-async def give_up_delivery(tenant_id: PydanticObjectId, message_id: PydanticObjectId) -> None:
-    await conversations.mark_failed(tenant_id, message_id)
+async def give_up_delivery(company_id: PydanticObjectId, message_id: PydanticObjectId) -> None:
+    await conversations.mark_failed(company_id, message_id)
 
 
 # --- Simulator -------------------------------------------------------------------------------
@@ -156,7 +156,7 @@ def _simulator_wa_id(current: CurrentUser) -> str:
 
 async def simulate_customer_message(current: CurrentUser, content: str) -> Conversation:
     result = await conversations.record_incoming(
-        current.tenant_id,
+        current.company_id,
         wa_id=_simulator_wa_id(current),
         name="Cliente de prueba",
         content=content,
@@ -169,17 +169,17 @@ async def simulate_customer_message(current: CurrentUser, content: str) -> Conve
 
 async def simulator_conversation(current: CurrentUser) -> tuple[Conversation | None, list[Message]]:
     conversation = await conversations.find_open_conversation(
-        current.tenant_id, _simulator_wa_id(current)
+        current.company_id, _simulator_wa_id(current)
     )
     if conversation is None:
         return None, []
-    messages = await conversations.recent_messages(current.tenant_id, conversation.id, limit=100)
+    messages = await conversations.recent_messages(current.company_id, conversation.id, limit=100)
     return conversation, messages
 
 
 async def reset_simulator(current: CurrentUser) -> None:
     conversation = await conversations.find_open_conversation(
-        current.tenant_id, _simulator_wa_id(current)
+        current.company_id, _simulator_wa_id(current)
     )
     if conversation is not None:
         await conversations.close(current, conversation.id)

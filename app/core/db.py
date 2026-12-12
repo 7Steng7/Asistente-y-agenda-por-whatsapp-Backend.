@@ -6,6 +6,7 @@ from pymongo.operations import SearchIndexModel
 from app.core.config import Settings
 from app.modules.appointments.models import Appointment, AppointmentSlot
 from app.modules.auth.models import Session, User
+from app.modules.companies.models import Company, Invitation
 from app.modules.conversations.models import Contact, Conversation, Message
 from app.modules.knowledge.models import (
     VECTOR_INDEX,
@@ -13,11 +14,10 @@ from app.modules.knowledge.models import (
     KnowledgeChunk,
     KnowledgeEntry,
 )
-from app.modules.tenants.models import Invitation, Tenant
 from app.modules.usage.models import UsageMonth
 
 DOCUMENT_MODELS = [
-    Tenant,
+    Company,
     User,
     Session,
     Contact,

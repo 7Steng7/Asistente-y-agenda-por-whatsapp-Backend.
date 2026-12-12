@@ -34,7 +34,7 @@ async def panel_socket(websocket: WebSocket) -> None:
         return
 
     pubsub = get_redis().pubsub()
-    await pubsub.subscribe(events.channel(user.tenant_id))
+    await pubsub.subscribe(events.channel(user.company_id))
 
     async def forward() -> None:
         async for message in pubsub.listen():

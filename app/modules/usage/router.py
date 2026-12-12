@@ -12,4 +12,4 @@ router = APIRouter(prefix="/usage", tags=["usage"], dependencies=[Depends(get_cu
 
 @router.get("", summary="AI spend this month against the budget (owner)")
 async def overview(user: Annotated[CurrentUser, Depends(require_role("owner"))]) -> UsageOut:
-    return await service.overview(user.tenant_id)
+    return await service.overview(user.company_id)

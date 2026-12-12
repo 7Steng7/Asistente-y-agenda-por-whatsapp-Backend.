@@ -2,13 +2,13 @@ import pytest
 from httpx import AsyncClient
 
 from tests.conftest import ORIGIN
-from tests.factories import PASSWORD, make_tenant_with_owner
+from tests.factories import PASSWORD, make_company_with_owner
 
 pytestmark = pytest.mark.usefixtures("database")
 
 
 async def login(client: AsyncClient) -> None:
-    await make_tenant_with_owner()
+    await make_company_with_owner()
     await client.post(
         "/api/v1/auth/login",
         json={"email": "laura@example.com", "password": PASSWORD},

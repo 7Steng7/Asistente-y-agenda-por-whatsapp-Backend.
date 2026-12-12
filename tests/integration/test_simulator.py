@@ -2,21 +2,21 @@ from httpx import AsyncClient
 
 from app.core.config import get_settings
 from app.main import create_app
-from tests.factories import PASSWORD, make_tenant_with_owner
+from tests.factories import PASSWORD, make_company_with_owner
 
 
 async def login(client: AsyncClient):
-    tenant, _owner = await make_tenant_with_owner()
+    company, _owner = await make_company_with_owner()
     await client.post(
         "/api/v1/auth/login", json={"email": "laura@example.com", "password": PASSWORD}
     )
-    return tenant
+    return company
 
 
 async def test_simulator_talks_to_the_assistant_of_the_logged_in_business(
     client: AsyncClient, jobs
 ):
-    tenant = await login(client)
+    company = await login(client)
 
     sent = await client.post(
         "/api/v1/simulator/messages", json={"content": "Quiero una cita el jueves"}
@@ -24,7 +24,7 @@ async def test_simulator_talks_to_the_assistant_of_the_logged_in_business(
     assert sent.status_code == 201
     conversation_id = sent.json()["conversation_id"]
     assert jobs.named("reply_to_customer") == [
-        {"tenant_id": str(tenant.id), "conversation_id": conversation_id}
+        {"company_id": str(company.id), "conversation_id": conversation_id}
     ]
 
     again = await client.post("/api/v1/simulator/messages", json={"content": "A las 9"})

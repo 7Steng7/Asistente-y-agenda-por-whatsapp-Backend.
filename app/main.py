@@ -12,11 +12,11 @@ from app.core.security import is_allowed_origin
 from app.modules.appointments.router import router as appointments_router
 from app.modules.auth.router import public_router as auth_public_router
 from app.modules.auth.router import router as auth_router
+from app.modules.companies.router import invitation_router, team_router
+from app.modules.companies.router import router as company_router
 from app.modules.conversations.router import router as conversations_router
 from app.modules.conversations.socket import router as panel_socket_router
 from app.modules.knowledge.router import router as knowledge_router
-from app.modules.tenants.router import invitation_router, team_router
-from app.modules.tenants.router import router as tenant_router
 from app.modules.usage.router import router as usage_router
 from app.modules.whatsapp.router import simulator_router, webhook_router
 
@@ -80,7 +80,7 @@ def create_app() -> FastAPI:
     api.include_router(conversations_router)
     api.include_router(panel_socket_router)
     api.include_router(invitation_router)
-    api.include_router(tenant_router)
+    api.include_router(company_router)
     api.include_router(team_router)
     api.include_router(knowledge_router)
     api.include_router(usage_router)

@@ -19,7 +19,7 @@ async def list_entries(
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
 ) -> Page[EntryOut]:
-    return await service.list_entries(user.tenant_id, cursor=cursor, limit=limit)
+    return await service.list_entries(user.company_id, cursor=cursor, limit=limit)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, summary="Add a text; indexed in background")

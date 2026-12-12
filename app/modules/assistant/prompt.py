@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from app.core import clock
 from app.modules.appointments import assistant_tools as scheduling
-from app.modules.tenants.models import Tenant
+from app.modules.companies.models import Company
 
 RULES = """\
 Eres el asistente de WhatsApp de un negocio. Atiendes a sus clientes en español, con mensajes \
@@ -90,30 +90,30 @@ def tools(*, with_search: bool, with_scheduling: bool) -> list[dict[str, Any]]:
     ]
 
 
-def business_information(tenant: Tenant) -> str:
-    lines = [f"Negocio: {tenant.name}"]
-    if tenant.about:
-        lines += ["", "Sobre el negocio:", tenant.about]
-    if tenant.faqs:
+def business_information(company: Company) -> str:
+    lines = [f"Negocio: {company.name}"]
+    if company.about:
+        lines += ["", "Sobre el negocio:", company.about]
+    if company.faqs:
         lines += ["", "Preguntas frecuentes:"]
-        lines += [f"- {faq.question}\n  {faq.answer}" for faq in tenant.faqs]
-    if scheduling.enabled(tenant):
-        lines += ["", scheduling.business_schedule(tenant)]
+        lines += [f"- {faq.question}\n  {faq.answer}" for faq in company.faqs]
+    if scheduling.enabled(company):
+        lines += ["", scheduling.business_schedule(company)]
     return "\n".join(lines)
 
 
 def system(
-    tenant: Tenant, customer_state: str = "", now: datetime | None = None
+    company: Company, customer_state: str = "", now: datetime | None = None
 ) -> list[dict[str, Any]]:
-    local = (now or clock.utcnow()).astimezone(ZoneInfo(tenant.timezone))
+    local = (now or clock.utcnow()).astimezone(ZoneInfo(company.timezone))
     today = (
-        f"Fecha y hora del negocio: {scheduling.describe_local(tenant, local)} ({local:%Y-%m-%d})."
+        f"Fecha y hora del negocio: {scheduling.describe_local(company, local)} ({local:%Y-%m-%d})."
     )
     return [
         {"type": "text", "text": RULES},
         {
             "type": "text",
-            "text": "Información del negocio:\n\n" + business_information(tenant),
+            "text": "Información del negocio:\n\n" + business_information(company),
             # Stable per business: later requests read it from the cache when it is long enough.
             "cache_control": {"type": "ephemeral"},
         },
@@ -122,10 +122,10 @@ def system(
     ]
 
 
-def privacy_notice(tenant: Tenant) -> str:
+def privacy_notice(company: Company) -> str:
     # Pending legal review (ADR 0012).
     return (
-        f"Hola, soy el asistente virtual de {tenant.name}. Usamos tus datos personales "
+        f"Hola, soy el asistente virtual de {company.name}. Usamos tus datos personales "
         "(nombre, número y mensajes) solo para atenderte y gestionar tus citas, según la "
         "Ley 1581 de 2012. Puedes pedir en cualquier momento que te atienda una persona."
     )

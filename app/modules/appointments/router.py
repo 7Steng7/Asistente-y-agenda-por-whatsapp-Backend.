@@ -15,7 +15,7 @@ from app.modules.appointments.schemas import (
     RescheduleIn,
 )
 from app.modules.auth.dependencies import CurrentUserDep, get_current_user
-from app.modules.tenants.models import Tenant
+from app.modules.companies.models import Company
 
 router = APIRouter(tags=["appointments"], dependencies=[Depends(get_current_user)])
 MAX_RANGE = timedelta(days=62)
@@ -41,10 +41,10 @@ def appointment_out(appointment: Appointment) -> AppointmentOut:
 async def availability(
     user: CurrentUserDep, service_id: Annotated[str, Query(max_length=50)], date: date
 ) -> AvailabilityOut:
-    tenant = await Tenant.get(user.tenant_id)
-    if tenant is None:
+    company = await Company.get(user.company_id)
+    if company is None:
         raise NotFound("El negocio no existe.")
-    starts = await service.available_starts(tenant, service_id, date)
+    starts = await service.available_starts(company, service_id, date)
     return AvailabilityOut(service_id=service_id, date=date, starts=starts)
 
 
@@ -56,7 +56,7 @@ async def list_appointments(
 ) -> list[AppointmentOut]:
     if not timedelta(0) < end - start <= MAX_RANGE:
         raise BadRequest("El rango debe ser positivo y de máximo 62 días.")
-    found = await service.list_appointments(user.tenant_id, start, end)
+    found = await service.list_appointments(user.company_id, start, end)
     return [appointment_out(a) for a in found]
 
 
@@ -67,7 +67,7 @@ async def book(body: AppointmentIn, user: CurrentUserDep) -> AppointmentOut:
     except Exception as exc:
         raise NotFound("El cliente no existe.") from exc
     appointment = await service.book(
-        user.tenant_id,
+        user.company_id,
         contact_id=contact_id,
         service_id=body.service_id,
         starts_at=body.starts_at,
@@ -81,10 +81,10 @@ async def book(body: AppointmentIn, user: CurrentUserDep) -> AppointmentOut:
 async def reschedule(
     appointment_id: PydanticObjectId, body: RescheduleIn, user: CurrentUserDep
 ) -> AppointmentOut:
-    moved = await service.reschedule(user.tenant_id, appointment_id, body.starts_at)
+    moved = await service.reschedule(user.company_id, appointment_id, body.starts_at)
     return appointment_out(moved)
 
 
 @router.delete("/appointments/{appointment_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel(appointment_id: PydanticObjectId, user: CurrentUserDep) -> None:
-    await service.cancel(user.tenant_id, appointment_id)
+    await service.cancel(user.company_id, appointment_id)

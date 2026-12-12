@@ -6,12 +6,12 @@ from pydantic import Field
 from pymongo import ASCENDING, IndexModel
 
 from app.core.clock import utcnow
-from app.core.tenancy import TenantDocument
+from app.core.scoping import CompanyDocument
 
 Role = Literal["owner", "reception"]
 
 
-class User(TenantDocument):
+class User(CompanyDocument):
     email: str
     name: str
     role: Role
@@ -24,11 +24,11 @@ class User(TenantDocument):
         indexes = [  # noqa: RUF012
             # Unique across businesses: login finds the business from the email.
             IndexModel([("email", ASCENDING)], unique=True),
-            IndexModel([("tenant_id", ASCENDING), ("role", ASCENDING)]),
+            IndexModel([("company_id", ASCENDING), ("role", ASCENDING)]),
         ]
 
 
-class Session(TenantDocument):
+class Session(CompanyDocument):
     user_id: PydanticObjectId
     token_hash: str
     created_at: datetime = Field(default_factory=utcnow)
@@ -38,6 +38,6 @@ class Session(TenantDocument):
         name = "sessions"
         indexes = [  # noqa: RUF012
             IndexModel([("token_hash", ASCENDING)], unique=True),
-            IndexModel([("tenant_id", ASCENDING), ("user_id", ASCENDING)]),
+            IndexModel([("company_id", ASCENDING), ("user_id", ASCENDING)]),
             IndexModel([("expires_at", ASCENDING)], expireAfterSeconds=0),
         ]

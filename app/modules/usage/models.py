@@ -4,10 +4,10 @@ from pydantic import Field
 from pymongo import ASCENDING, IndexModel
 
 from app.core.clock import utcnow
-from app.core.tenancy import TenantDocument
+from app.core.scoping import CompanyDocument
 
 
-class UsageMonth(TenantDocument):
+class UsageMonth(CompanyDocument):
     """AI spend of one business in one month (business time zone). Updated with $inc."""
 
     month: str  # "2026-12"
@@ -24,5 +24,5 @@ class UsageMonth(TenantDocument):
     class Settings:
         name = "usage_months"
         indexes = [  # noqa: RUF012
-            IndexModel([("tenant_id", ASCENDING), ("month", ASCENDING)], unique=True)
+            IndexModel([("company_id", ASCENDING), ("month", ASCENDING)], unique=True)
         ]

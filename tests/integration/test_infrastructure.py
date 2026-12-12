@@ -14,14 +14,14 @@ from app.core.redis import get_redis
 pytestmark = pytest.mark.usefixtures("database")
 
 
-async def test_events_reach_only_the_tenant_channel():
-    tenant, other = PydanticObjectId(), PydanticObjectId()
+async def test_events_reach_only_the_company_channel():
+    company, other = PydanticObjectId(), PydanticObjectId()
     pubsub = get_redis().pubsub()
-    await pubsub.subscribe(events.channel(tenant))
+    await pubsub.subscribe(events.channel(company))
     await pubsub.get_message(timeout=1)  # subscription confirmation
 
     await events.publish(other, {"type": "message.created", "conversation_id": "x"})
-    await events.publish(tenant, {"type": "message.created", "conversation_id": "y"})
+    await events.publish(company, {"type": "message.created", "conversation_id": "y"})
 
     message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=2)
     assert json.loads(message["data"]) == {"type": "message.created", "conversation_id": "y"}

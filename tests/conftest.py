@@ -129,9 +129,9 @@ def events(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     published: list[dict] = []
     original = panel_events.publish
 
-    async def record(tenant_id: object, event: dict) -> None:
+    async def record(company_id: object, event: dict) -> None:
         published.append(event)
-        await original(tenant_id, event)
+        await original(company_id, event)
 
     monkeypatch.setattr(panel_events, "publish", record)
     return published

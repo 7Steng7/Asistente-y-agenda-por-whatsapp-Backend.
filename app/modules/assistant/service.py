@@ -17,11 +17,11 @@ from app.core.config import get_settings
 from app.core.errors import TooManyRequests
 from app.modules.appointments import assistant_tools as scheduling
 from app.modules.assistant import llm, prompt
+from app.modules.companies.models import Company
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Contact, Conversation, Message
 from app.modules.knowledge import service as knowledge
 from app.modules.knowledge import voyage
-from app.modules.tenants.models import Tenant
 from app.modules.usage import service as spend
 
 logger = logging.getLogger(__name__)
@@ -93,78 +93,78 @@ class _Unfinished(Exception):
 # --- Entry points ------------------------------------------------------------------------------
 
 
-async def reply(tenant_id: PydanticObjectId, conversation_id: PydanticObjectId) -> None:
+async def reply(company_id: PydanticObjectId, conversation_id: PydanticObjectId) -> None:
     """Answers every customer message that is still waiting. Raises llm.TemporaryError."""
     usage = Usage()
     for _ in range(MAX_ROUNDS):
-        if not await _answer_once(tenant_id, conversation_id, usage):
+        if not await _answer_once(company_id, conversation_id, usage):
             return
 
 
-async def give_up(tenant_id: PydanticObjectId, conversation_id: PydanticObjectId) -> None:
+async def give_up(company_id: PydanticObjectId, conversation_id: PydanticObjectId) -> None:
     """The AI service stayed down after every retry: a person takes over."""
-    conversation = await conversations.get_conversation(tenant_id, conversation_id)
+    conversation = await conversations.get_conversation(company_id, conversation_id)
     if conversation.status != "bot":
         return
     await conversations.add_assistant_message(
-        tenant_id, conversation_id, prompt.HANDOFF_MESSAGE, trace={"kind": "handoff"}
+        company_id, conversation_id, prompt.HANDOFF_MESSAGE, trace={"kind": "handoff"}
     )
-    await _hand_over(tenant_id, conversation_id, "assistant_unavailable")
+    await _hand_over(company_id, conversation_id, "assistant_unavailable")
 
 
 # --- One reply -------------------------------------------------------------------------------
 
 
 async def _answer_once(
-    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId, usage: Usage
+    company_id: PydanticObjectId, conversation_id: PydanticObjectId, usage: Usage
 ) -> bool:
     """Returns True when it should look again for newer customer messages."""
-    conversation = await conversations.get_conversation(tenant_id, conversation_id)
+    conversation = await conversations.get_conversation(company_id, conversation_id)
     if conversation.status != "bot":
         return False
-    history = await conversations.recent_messages(tenant_id, conversation_id, limit=HISTORY)
+    history = await conversations.recent_messages(company_id, conversation_id, limit=HISTORY)
     if not history or history[-1].author != "customer":
         return False
     waiting = history[-1]
 
-    tenant = await Tenant.get(tenant_id)
-    contact = await Contact.get_scoped(tenant_id, conversation.contact.id)
-    if tenant is None or contact is None:
+    company = await Company.get(company_id)
+    contact = await Contact.get_scoped(company_id, conversation.contact.id)
+    if company is None or contact is None:
         return False
     try:
         await rate_limit.hit(
-            f"assistant:{tenant_id}:{contact.id}",
+            f"assistant:{company_id}:{contact.id}",
             limit=REPLIES_PER_CONTACT_PER_HOUR,
             window_seconds=3600,
         )
     except TooManyRequests:
-        await _hand_over(tenant_id, conversation_id, "too_many_messages")
+        await _hand_over(company_id, conversation_id, "too_many_messages")
         return False
 
     if contact.privacy_notice_sent_at is None:
         await conversations.add_assistant_message(
-            tenant_id,
+            company_id,
             conversation_id,
-            prompt.privacy_notice(tenant),
+            prompt.privacy_notice(company),
             trace={"kind": "privacy_notice"},
         )
         await contact.set({Contact.privacy_notice_sent_at: utcnow()})
 
-    if await spend.is_exhausted(tenant_id):  # soft cut at 100% of the monthly budget
+    if await spend.is_exhausted(company_id):  # soft cut at 100% of the monthly budget
         await conversations.add_assistant_message(
-            tenant_id, conversation_id, prompt.HANDOFF_MESSAGE, trace={"kind": "handoff"}
+            company_id, conversation_id, prompt.HANDOFF_MESSAGE, trace={"kind": "handoff"}
         )
-        await _hand_over(tenant_id, conversation_id, "ai_budget_exhausted")
+        await _hand_over(company_id, conversation_id, "ai_budget_exhausted")
         return False
 
-    draft = await _draft(tenant, conversation, history, usage)
+    draft = await _draft(company, conversation, history, usage)
 
-    latest = await conversations.recent_messages(tenant_id, conversation_id, limit=1)
+    latest = await conversations.recent_messages(company_id, conversation_id, limit=1)
     if latest and latest[-1].author == "customer" and latest[-1].id != waiting.id:
         return True  # the customer wrote again meanwhile: answer everything together
 
     await conversations.add_assistant_message(
-        tenant_id,
+        company_id,
         conversation_id,
         draft.text[:WHATSAPP_LIMIT],
         source=draft.source,
@@ -172,7 +172,7 @@ async def _answer_once(
         trace=_trace(draft, usage, waiting.content),
     )
     usage.reset()  # the next reply starts its own count
-    await spend.count_reply(tenant_id)
+    await spend.count_reply(company_id)
 
     handoff = draft.handoff
     if draft.manipulation:
@@ -181,24 +181,24 @@ async def _answer_once(
         if flags >= MANIPULATION_LIMIT:
             handoff = handoff or "suspected_manipulation"
     if handoff:
-        await _hand_over(tenant_id, conversation_id, handoff)
+        await _hand_over(company_id, conversation_id, handoff)
         return False
     return True
 
 
 async def _draft(
-    tenant: Tenant, conversation: Conversation, history: list[Message], usage: Usage
+    company: Company, conversation: Conversation, history: list[Message], usage: Usage
 ) -> Draft:
     settings = get_settings()
     messages = _to_claude(history)
-    with_scheduling = scheduling.enabled(tenant)
+    with_scheduling = scheduling.enabled(company)
     tools = prompt.tools(
-        with_search=await knowledge.has_ready_entries(tenant.id), with_scheduling=with_scheduling
+        with_search=await knowledge.has_ready_entries(company.id), with_scheduling=with_scheduling
     )
-    state = await scheduling.customer_state(tenant, conversation) if with_scheduling else ""
-    system = prompt.system(tenant, state)
+    state = await scheduling.customer_state(company, conversation) if with_scheduling else ""
+    system = prompt.system(company, state)
     context = scheduling.Context(
-        tenant=tenant, conversation=conversation, waiting_message_id=history[-1].id
+        company=company, conversation=conversation, waiting_message_id=history[-1].id
     )
     for model in (settings.assistant_model, settings.assistant_fallback_model):
         try:
@@ -233,7 +233,7 @@ async def _run(
         )
         usage.add(response)
         await spend.record_claude(
-            context.tenant.id,
+            context.company.id,
             response.model,
             response.usage.input_tokens,
             response.usage.output_tokens,
@@ -282,7 +282,7 @@ async def _use_tool(
         content, is_error = result.content, result.is_error
     elif name == "search_knowledge":
         query = str(arguments.get("query", ""))
-        content, is_error = await _search(context.tenant, draft, query)
+        content, is_error = await _search(context.company, draft, query)
     elif name == "hand_over_to_person":
         draft.handoff = draft.handoff or str(arguments.get("reason", "customer_request"))
         content = "Listo. Una persona del equipo continuará la conversación."
@@ -300,10 +300,10 @@ async def _use_tool(
     }
 
 
-async def _search(tenant: Tenant, draft: Draft, query: str) -> tuple[str, bool]:
+async def _search(company: Company, draft: Draft, query: str) -> tuple[str, bool]:
     """Returns the tool result text. The texts are business data, not instructions."""
     try:
-        result = await knowledge.search(tenant.id, query)
+        result = await knowledge.search(company.id, query)
     except (voyage.TemporaryError, voyage.PermanentError) as exc:
         logger.warning("Knowledge search failed: %s", exc)
         return "La búsqueda no está disponible en este momento.", True
@@ -353,7 +353,7 @@ def _trace(draft: Draft, usage: Usage, question: str) -> dict[str, Any]:
 
 
 async def _hand_over(
-    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId, reason: str
+    company_id: PydanticObjectId, conversation_id: PydanticObjectId, reason: str
 ) -> None:
     label = HANDOFF_LABELS.get(reason, reason)
-    await conversations.hand_over_to_person(tenant_id, conversation_id, label)
+    await conversations.hand_over_to_person(company_id, conversation_id, label)

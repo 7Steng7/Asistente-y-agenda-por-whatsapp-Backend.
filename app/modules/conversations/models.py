@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
 from app.core.clock import utcnow
-from app.core.tenancy import TenantDocument
+from app.core.scoping import CompanyDocument
 
 ConversationStatus = Literal["bot", "human", "closed"]
 Channel = Literal["whatsapp", "simulator"]
@@ -15,7 +15,7 @@ DeliveryStatus = Literal["pending", "sent", "delivered", "read", "failed"]
 Outcome = Literal["appointment_created", "appointment_cancelled"]
 
 
-class Contact(TenantDocument):
+class Contact(CompanyDocument):
     wa_id: str
     name: str | None = None
     privacy_notice_sent_at: datetime | None = None
@@ -24,7 +24,7 @@ class Contact(TenantDocument):
 
     class Settings:
         name = "contacts"
-        indexes = [IndexModel([("tenant_id", ASCENDING), ("wa_id", ASCENDING)], unique=True)]  # noqa: RUF012
+        indexes = [IndexModel([("company_id", ASCENDING), ("wa_id", ASCENDING)], unique=True)]  # noqa: RUF012
 
 
 class ContactRef(BaseModel):
@@ -59,7 +59,7 @@ class Proposal(BaseModel):
     after_message_id: PydanticObjectId
 
 
-class Conversation(TenantDocument):
+class Conversation(CompanyDocument):
     contact: ContactRef
     channel: Channel = "whatsapp"
     status: ConversationStatus = "bot"
@@ -78,19 +78,19 @@ class Conversation(TenantDocument):
         name = "conversations"
         indexes = [  # noqa: RUF012
             IndexModel(
-                [("tenant_id", ASCENDING), ("last_message_at", DESCENDING), ("_id", DESCENDING)]
+                [("company_id", ASCENDING), ("last_message_at", DESCENDING), ("_id", DESCENDING)]
             ),
             IndexModel(
-                [("tenant_id", ASCENDING), ("status", ASCENDING), ("last_message_at", DESCENDING)]
+                [("company_id", ASCENDING), ("status", ASCENDING), ("last_message_at", DESCENDING)]
             ),
             IndexModel(
-                [("tenant_id", ASCENDING), ("contact.id", ASCENDING), ("status", ASCENDING)]
+                [("company_id", ASCENDING), ("contact.id", ASCENDING), ("status", ASCENDING)]
             ),
             IndexModel([("expires_at", ASCENDING)], expireAfterSeconds=0),
         ]
 
 
-class Message(TenantDocument):
+class Message(CompanyDocument):
     conversation_id: PydanticObjectId
     author: Author
     author_name: str | None = None
@@ -111,7 +111,7 @@ class Message(TenantDocument):
         indexes = [  # noqa: RUF012
             IndexModel(
                 [
-                    ("tenant_id", ASCENDING),
+                    ("company_id", ASCENDING),
                     ("conversation_id", ASCENDING),
                     ("created_at", DESCENDING),
                     ("_id", DESCENDING),

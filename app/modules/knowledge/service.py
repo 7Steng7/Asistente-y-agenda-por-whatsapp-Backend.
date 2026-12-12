@@ -41,10 +41,10 @@ class SearchResult:
 
 
 async def create_entry(current: CurrentUser, title: str, content: str) -> KnowledgeEntry:
-    if await KnowledgeEntry.scoped(current.tenant_id).count() >= MAX_ENTRIES:
+    if await KnowledgeEntry.scoped(current.company_id).count() >= MAX_ENTRIES:
         raise Conflict(f"La base de conocimiento admite hasta {MAX_ENTRIES} textos.")
     entry = KnowledgeEntry(
-        tenant_id=current.tenant_id,
+        company_id=current.company_id,
         title=title.strip(),
         content=content.strip(),
         created_by=current.name,
@@ -53,17 +53,17 @@ async def create_entry(current: CurrentUser, title: str, content: str) -> Knowle
     await queue.enqueue(
         "index_knowledge",
         key=f"knowledge:{entry.id}",
-        tenant_id=str(current.tenant_id),
+        company_id=str(current.company_id),
         entry_id=str(entry.id),
     )
     return entry
 
 
 async def list_entries(
-    tenant_id: PydanticObjectId, *, cursor: str | None, limit: int
+    company_id: PydanticObjectId, *, cursor: str | None, limit: int
 ) -> Page[EntryOut]:
     return await paginate(
-        KnowledgeEntry.scoped(tenant_id),
+        KnowledgeEntry.scoped(company_id),
         sort_field="created_at",
         cursor=cursor,
         limit=limit,
@@ -72,10 +72,10 @@ async def list_entries(
 
 
 async def delete_entry(current: CurrentUser, entry_id: PydanticObjectId) -> None:
-    entry = await KnowledgeEntry.get_scoped(current.tenant_id, entry_id)
+    entry = await KnowledgeEntry.get_scoped(current.company_id, entry_id)
     if entry is None:
         raise NotFound("El texto no existe.")
-    await KnowledgeChunk.scoped(current.tenant_id, KnowledgeChunk.entry_id == entry.id).delete()
+    await KnowledgeChunk.scoped(current.company_id, KnowledgeChunk.entry_id == entry.id).delete()
     await entry.delete()
 
 
@@ -94,9 +94,9 @@ def entry_out(entry: KnowledgeEntry) -> EntryOut:
 # --- Indexing (worker) -----------------------------------------------------------------------
 
 
-async def index_entry(tenant_id: PydanticObjectId, entry_id: PydanticObjectId) -> None:
+async def index_entry(company_id: PydanticObjectId, entry_id: PydanticObjectId) -> None:
     """Raises voyage.TemporaryError so the job is retried."""
-    entry = await KnowledgeEntry.get_scoped(tenant_id, entry_id)
+    entry = await KnowledgeEntry.get_scoped(company_id, entry_id)
     if entry is None:
         return  # deleted before the worker got to it
     texts = split_text(entry.content)
@@ -104,16 +104,16 @@ async def index_entry(tenant_id: PydanticObjectId, entry_id: PydanticObjectId) -
         embeddings = await voyage.embed([f"{entry.title}\n\n{t}" for t in texts], "document")
     except voyage.PermanentError as exc:
         logger.warning("Voyage rejected a knowledge entry: %s", exc)
-        await mark_failed(tenant_id, entry_id)
+        await mark_failed(company_id, entry_id)
         return
 
-    await usage.record_embeddings(tenant_id, embeddings.tokens)
-    await KnowledgeChunk.scoped(tenant_id, KnowledgeChunk.entry_id == entry.id).delete()
+    await usage.record_embeddings(company_id, embeddings.tokens)
+    await KnowledgeChunk.scoped(company_id, KnowledgeChunk.entry_id == entry.id).delete()
     if texts:
         await KnowledgeChunk.insert_many(
             [
                 KnowledgeChunk(
-                    tenant_id=tenant_id,
+                    company_id=company_id,
                     entry_id=entry.id,
                     title=entry.title,
                     text=text,
@@ -134,8 +134,8 @@ async def index_entry(tenant_id: PydanticObjectId, entry_id: PydanticObjectId) -
     )
 
 
-async def mark_failed(tenant_id: PydanticObjectId, entry_id: PydanticObjectId) -> None:
-    entry = await KnowledgeEntry.get_scoped(tenant_id, entry_id)
+async def mark_failed(company_id: PydanticObjectId, entry_id: PydanticObjectId) -> None:
+    entry = await KnowledgeEntry.get_scoped(company_id, entry_id)
     if entry is not None:
         await entry.set({KnowledgeEntry.status: "failed"})
 
@@ -143,14 +143,14 @@ async def mark_failed(tenant_id: PydanticObjectId, entry_id: PydanticObjectId) -
 # --- Search (assistant) ----------------------------------------------------------------------
 
 
-async def has_ready_entries(tenant_id: PydanticObjectId) -> bool:
-    return await KnowledgeEntry.scoped(tenant_id, KnowledgeEntry.status == "ready").count() > 0
+async def has_ready_entries(company_id: PydanticObjectId) -> bool:
+    return await KnowledgeEntry.scoped(company_id, KnowledgeEntry.status == "ready").count() > 0
 
 
-async def search(tenant_id: PydanticObjectId, query: str) -> SearchResult:
+async def search(company_id: PydanticObjectId, query: str) -> SearchResult:
     """Raises voyage.TemporaryError or voyage.PermanentError."""
     embeddings = await voyage.embed([query], "query")
-    await usage.record_embeddings(tenant_id, embeddings.tokens)
+    await usage.record_embeddings(company_id, embeddings.tokens)
     pipeline = [
         {
             "$vectorSearch": {
@@ -159,7 +159,7 @@ async def search(tenant_id: PydanticObjectId, query: str) -> SearchResult:
                 "queryVector": embeddings.vectors[0],
                 "numCandidates": SEARCH_RESULTS * 15,
                 "limit": SEARCH_RESULTS,
-                "filter": {"tenant_id": tenant_id},
+                "filter": {"company_id": company_id},
             }
         },
         {

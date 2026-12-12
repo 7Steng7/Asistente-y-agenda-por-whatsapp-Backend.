@@ -1,4 +1,4 @@
-"""Real-time events for the panel (ADR 0008). One Redis channel per tenant.
+"""Real-time events for the panel (ADR 0008). One Redis channel per company.
 
 Events only say what changed; the panel reads the data again through the API.
 """
@@ -11,9 +11,9 @@ from beanie import PydanticObjectId
 from app.core.redis import get_redis
 
 
-def channel(tenant_id: PydanticObjectId) -> str:
-    return f"tenant:{tenant_id}:events"
+def channel(company_id: PydanticObjectId) -> str:
+    return f"company:{company_id}:events"
 
 
-async def publish(tenant_id: PydanticObjectId, event: dict[str, Any]) -> None:
-    await get_redis().publish(channel(tenant_id), json.dumps(event, default=str))
+async def publish(company_id: PydanticObjectId, event: dict[str, Any]) -> None:
+    await get_redis().publish(channel(company_id), json.dumps(event, default=str))

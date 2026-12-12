@@ -12,6 +12,7 @@ from app.core.clock import utcnow
 from app.core.errors import Conflict, NotFound
 from app.core.pagination import DEFAULT_LIMIT, Page, paginate
 from app.modules.auth.schemas import CurrentUser
+from app.modules.companies.models import Company
 from app.modules.conversations.models import (
     Assignee,
     Author,
@@ -33,7 +34,6 @@ from app.modules.conversations.schemas import (
     MessageOut,
     NextAppointment,
 )
-from app.modules.tenants.models import Tenant
 
 # WhatsApp only allows free-form replies within 24 hours of the customer's last message.
 SERVICE_WINDOW = timedelta(hours=24)
@@ -57,13 +57,13 @@ def mask_phone(wa_id: str) -> str:
     return f"+{digits[:-7]} *** {digits[-4:]}"
 
 
-async def _retention(tenant_id: PydanticObjectId) -> timedelta:
-    tenant = await Tenant.get(tenant_id)
-    return timedelta(days=tenant.retention_days if tenant else 90)
+async def _retention(company_id: PydanticObjectId) -> timedelta:
+    company = await Company.get(company_id)
+    return timedelta(days=company.retention_days if company else 90)
 
 
-async def _get(tenant_id: PydanticObjectId, conversation_id: PydanticObjectId) -> Conversation:
-    conversation = await Conversation.get_scoped(tenant_id, conversation_id)
+async def _get(company_id: PydanticObjectId, conversation_id: PydanticObjectId) -> Conversation:
+    conversation = await Conversation.get_scoped(company_id, conversation_id)
     if conversation is None:
         raise NotFound("La conversación no existe.")
     return conversation
@@ -76,9 +76,9 @@ async def _add_message(
     **fields: object,
 ) -> Message:
     now = utcnow()
-    retention = await _retention(conversation.tenant_id)
+    retention = await _retention(conversation.company_id)
     message = await Message(
-        tenant_id=conversation.tenant_id,
+        company_id=conversation.company_id,
         conversation_id=conversation.id,
         author=author,
         content=content,
@@ -94,7 +94,8 @@ async def _add_message(
         changes[Conversation.last_customer_message_at] = now
     await conversation.set(changes)
     await events.publish(
-        conversation.tenant_id, {"type": "message.created", "conversation_id": str(conversation.id)}
+        conversation.company_id,
+        {"type": "message.created", "conversation_id": str(conversation.id)},
     )
     return message
 
@@ -108,13 +109,13 @@ async def _set_status(
     await conversation.set({Conversation.status: status, Conversation.assigned_to: assignee})
     await _add_message(conversation, "system", note)
     await events.publish(
-        conversation.tenant_id,
+        conversation.company_id,
         {"type": "conversation.updated", "conversation_id": str(conversation.id)},
     )
 
 
-async def _contact(tenant_id: PydanticObjectId, conversation: Conversation) -> Contact:
-    contact = await Contact.get_scoped(tenant_id, conversation.contact.id)
+async def _contact(company_id: PydanticObjectId, conversation: Conversation) -> Contact:
+    contact = await Contact.get_scoped(company_id, conversation.contact.id)
     if contact is None:
         raise NotFound("El contacto no existe.")
     return contact
@@ -123,13 +124,13 @@ async def _contact(tenant_id: PydanticObjectId, conversation: Conversation) -> C
 # --- Messages from customers -----------------------------------------------------------------
 
 
-async def _upsert_contact(tenant_id: PydanticObjectId, wa_id: str, name: str | None) -> Contact:
-    contact = await Contact.scoped(tenant_id, Contact.wa_id == wa_id).first_or_none()
+async def _upsert_contact(company_id: PydanticObjectId, wa_id: str, name: str | None) -> Contact:
+    contact = await Contact.scoped(company_id, Contact.wa_id == wa_id).first_or_none()
     if contact is None:
         try:
-            return await Contact(tenant_id=tenant_id, wa_id=wa_id, name=name).insert()
+            return await Contact(company_id=company_id, wa_id=wa_id, name=name).insert()
         except DuplicateKeyError:  # the same customer wrote twice at once
-            contact = await Contact.scoped(tenant_id, Contact.wa_id == wa_id).first_or_none()
+            contact = await Contact.scoped(company_id, Contact.wa_id == wa_id).first_or_none()
     if contact is None:
         raise Conflict("No se pudo registrar el contacto.")
     if name and contact.name != name:
@@ -138,7 +139,7 @@ async def _upsert_contact(tenant_id: PydanticObjectId, wa_id: str, name: str | N
 
 
 async def record_incoming(
-    tenant_id: PydanticObjectId,
+    company_id: PydanticObjectId,
     *,
     wa_id: str,
     name: str | None,
@@ -149,17 +150,17 @@ async def record_incoming(
     """Stores a customer message. A repeated `wa_message_id` is ignored (`is_new=False`)."""
     if wa_message_id:
         existing = await Message.scoped(
-            tenant_id, Message.wa_message_id == wa_message_id
+            company_id, Message.wa_message_id == wa_message_id
         ).first_or_none()
         if existing:
-            conversation = await _get(tenant_id, existing.conversation_id)
-            contact = await _contact(tenant_id, conversation)
+            conversation = await _get(company_id, existing.conversation_id)
+            contact = await _contact(company_id, conversation)
             return IncomingResult(conversation, existing, contact, is_new=False)
 
-    contact = await _upsert_contact(tenant_id, wa_id, name)
+    contact = await _upsert_contact(company_id, wa_id, name)
     conversation = (
         await Conversation.scoped(
-            tenant_id, Conversation.contact.id == contact.id, Conversation.status != "closed"
+            company_id, Conversation.contact.id == contact.id, Conversation.status != "closed"
         )
         .sort(-Conversation.last_message_at)
         .first_or_none()
@@ -167,14 +168,14 @@ async def record_incoming(
     if conversation is None:
         now = utcnow()
         conversation = await Conversation(
-            tenant_id=tenant_id,
+            company_id=company_id,
             contact=ContactRef(
                 id=contact.id, name=contact.name, wa_id=wa_id, phone=mask_phone(wa_id)
             ),
             channel=channel,
             last_message=LastMessage(content=content, created_at=now),
             last_message_at=now,
-            expires_at=now + await _retention(tenant_id),
+            expires_at=now + await _retention(company_id),
         ).insert()
     elif name and conversation.contact.name != name:
         await conversation.set({"contact.name": name})
@@ -183,7 +184,7 @@ async def record_incoming(
         message = await _add_message(conversation, "customer", content, wa_message_id=wa_message_id)
     except DuplicateKeyError:  # the same webhook delivered twice at once
         existing = await Message.scoped(
-            tenant_id, Message.wa_message_id == wa_message_id
+            company_id, Message.wa_message_id == wa_message_id
         ).first_or_none()
         if existing is None:
             raise
@@ -195,7 +196,7 @@ async def record_incoming(
 
 
 async def add_assistant_message(
-    tenant_id: PydanticObjectId,
+    company_id: PydanticObjectId,
     conversation_id: PydanticObjectId,
     content: str,
     *,
@@ -203,7 +204,7 @@ async def add_assistant_message(
     unanswered: bool = False,
     trace: dict | None = None,
 ) -> Message:
-    conversation = await _get(tenant_id, conversation_id)
+    conversation = await _get(company_id, conversation_id)
     message = await _add_message(
         conversation,
         "assistant",
@@ -213,72 +214,72 @@ async def add_assistant_message(
         trace=trace,
         delivery_status="pending",
     )
-    await queue.enqueue("deliver_message", tenant_id=str(tenant_id), message_id=str(message.id))
+    await queue.enqueue("deliver_message", company_id=str(company_id), message_id=str(message.id))
     return message
 
 
 async def hand_over_to_person(
-    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId, reason: str
+    company_id: PydanticObjectId, conversation_id: PydanticObjectId, reason: str
 ) -> None:
-    conversation = await _get(tenant_id, conversation_id)
+    conversation = await _get(company_id, conversation_id)
     if conversation.status == "human":
         return
     await _set_status(conversation, "human", None, f"Traspaso a persona · motivo: {reason}")
 
 
 async def add_system_note(
-    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId, content: str
+    company_id: PydanticObjectId, conversation_id: PydanticObjectId, content: str
 ) -> None:
     """A line in the chat for the team, e.g. "Cita agendada". The assistant does not read it."""
-    await _add_message(await _get(tenant_id, conversation_id), "system", content)
+    await _add_message(await _get(company_id, conversation_id), "system", content)
 
 
 async def set_proposal(
-    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId, proposal: Proposal | None
+    company_id: PydanticObjectId, conversation_id: PydanticObjectId, proposal: Proposal | None
 ) -> None:
-    conversation = await _get(tenant_id, conversation_id)
+    conversation = await _get(company_id, conversation_id)
     await conversation.set({Conversation.proposal: proposal})
 
 
 async def set_outcome(
-    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId, outcome: Outcome
+    company_id: PydanticObjectId, conversation_id: PydanticObjectId, outcome: Outcome
 ) -> None:
-    conversation = await _get(tenant_id, conversation_id)
+    conversation = await _get(company_id, conversation_id)
     await conversation.set({Conversation.outcome: outcome})
     await events.publish(
-        tenant_id, {"type": "conversation.updated", "conversation_id": str(conversation_id)}
+        company_id, {"type": "conversation.updated", "conversation_id": str(conversation_id)}
     )
 
 
 async def mark_sent(
-    tenant_id: PydanticObjectId,
+    company_id: PydanticObjectId,
     message_id: PydanticObjectId,
     wa_message_id: str | None,
     status: DeliveryStatus = "sent",
 ) -> None:
-    message = await Message.get_scoped(tenant_id, message_id)
+    message = await Message.get_scoped(company_id, message_id)
     if message and message.delivery_status == "pending":
         await message.set({Message.wa_message_id: wa_message_id, Message.delivery_status: status})
         await events.publish(
-            tenant_id, {"type": "message.updated", "conversation_id": str(message.conversation_id)}
+            company_id, {"type": "message.updated", "conversation_id": str(message.conversation_id)}
         )
 
 
-async def mark_failed(tenant_id: PydanticObjectId, message_id: PydanticObjectId) -> None:
-    message = await Message.get_scoped(tenant_id, message_id)
+async def mark_failed(company_id: PydanticObjectId, message_id: PydanticObjectId) -> None:
+    message = await Message.get_scoped(company_id, message_id)
     if message:
         await message.set({Message.delivery_status: "failed"})
         await events.publish(
-            tenant_id, {"type": "message.updated", "conversation_id": str(message.conversation_id)}
+            company_id, {"type": "message.updated", "conversation_id": str(message.conversation_id)}
         )
 
 
 async def update_delivery(
-    tenant_id: PydanticObjectId, wa_message_id: str, status: DeliveryStatus
+    company_id: PydanticObjectId, wa_message_id: str, status: DeliveryStatus
 ) -> None:
     """Status updates from WhatsApp can arrive out of order; a status never goes back."""
     message = await Message.scoped(
-        tenant_id, Message.wa_message_id == wa_message_id
+        company_id, Message.wa_message_id == wa_message_id
     ).first_or_none()
     if message is None or message.delivery_status in (None, "failed"):
         return
@@ -286,7 +287,7 @@ async def update_delivery(
         return
     await message.set({Message.delivery_status: status})
     await events.publish(
-        tenant_id, {"type": "message.updated", "conversation_id": str(message.conversation_id)}
+        company_id, {"type": "message.updated", "conversation_id": str(message.conversation_id)}
     )
 
 
@@ -294,7 +295,7 @@ async def update_delivery(
 
 
 async def take_over(current: CurrentUser, conversation_id: PydanticObjectId) -> None:
-    conversation = await _get(current.tenant_id, conversation_id)
+    conversation = await _get(current.company_id, conversation_id)
     if conversation.status == "closed":
         raise Conflict("La conversación está cerrada.")
     assignee = Assignee(id=current.user_id, name=current.name)
@@ -302,14 +303,14 @@ async def take_over(current: CurrentUser, conversation_id: PydanticObjectId) -> 
 
 
 async def release(current: CurrentUser, conversation_id: PydanticObjectId) -> None:
-    conversation = await _get(current.tenant_id, conversation_id)
+    conversation = await _get(current.company_id, conversation_id)
     if conversation.status == "closed":
         raise Conflict("La conversación está cerrada.")
     await _set_status(conversation, "bot", None, "Conversación devuelta al asistente")
 
 
 async def close(current: CurrentUser, conversation_id: PydanticObjectId) -> None:
-    conversation = await _get(current.tenant_id, conversation_id)
+    conversation = await _get(current.company_id, conversation_id)
     if conversation.status != "closed":
         await _set_status(conversation, "closed", None, f"Conversación cerrada por {current.name}")
 
@@ -317,7 +318,7 @@ async def close(current: CurrentUser, conversation_id: PydanticObjectId) -> None
 async def send_human_message(
     current: CurrentUser, conversation_id: PydanticObjectId, content: str
 ) -> Message:
-    conversation = await _get(current.tenant_id, conversation_id)
+    conversation = await _get(current.company_id, conversation_id)
     if (
         conversation.status != "human"
         or conversation.assigned_to is None
@@ -334,7 +335,7 @@ async def send_human_message(
         conversation, "human", content.strip(), author_name=current.name, delivery_status="pending"
     )
     await queue.enqueue(
-        "deliver_message", tenant_id=str(current.tenant_id), message_id=str(message.id)
+        "deliver_message", company_id=str(current.company_id), message_id=str(message.id)
     )
     return message
 
@@ -370,14 +371,14 @@ def message_out(message: Message) -> MessageOut:
 
 
 async def list_conversations(
-    tenant_id: PydanticObjectId,
+    company_id: PydanticObjectId,
     *,
     status: ConversationStatus | None = None,
     q: str | None = None,
     cursor: str | None = None,
     limit: int = DEFAULT_LIMIT,
 ) -> Page[ConversationOut]:
-    query = Conversation.scoped(tenant_id)
+    query = Conversation.scoped(company_id)
     if status:
         query = query.find(Conversation.status == status)
     if q and q.strip():
@@ -393,21 +394,21 @@ async def list_conversations(
     )
 
 
-async def count_needing_person(tenant_id: PydanticObjectId) -> int:
-    return await Conversation.scoped(tenant_id, Conversation.status == "human").count()
+async def count_needing_person(company_id: PydanticObjectId) -> int:
+    return await Conversation.scoped(company_id, Conversation.status == "human").count()
 
 
 async def get_detail(
-    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId
+    company_id: PydanticObjectId, conversation_id: PydanticObjectId
 ) -> ConversationDetailOut:
-    conversation = await _get(tenant_id, conversation_id)
-    contact = await _contact(tenant_id, conversation)
-    tenant = await Tenant.get(tenant_id)
-    if tenant is None:
+    conversation = await _get(company_id, conversation_id)
+    contact = await _contact(company_id, conversation)
+    company = await Company.get(company_id)
+    if company is None:
         raise NotFound("El negocio no existe.")
     from app.modules.appointments import service as appointments  # it depends on this module
 
-    upcoming = await appointments.upcoming_for_contact(tenant_id, contact.id)
+    upcoming = await appointments.upcoming_for_contact(company_id, contact.id)
     profile = CustomerProfile(
         customer_since=contact.created_at,
         next_appointment=(
@@ -416,35 +417,35 @@ async def get_detail(
             else None
         ),
         conversation_count=await Conversation.scoped(
-            tenant_id, Conversation.contact.id == contact.id
+            company_id, Conversation.contact.id == contact.id
         ).count(),
-        attended_appointment_count=await appointments.attended_count(tenant_id, contact.id),
+        attended_appointment_count=await appointments.attended_count(company_id, contact.id),
         data_consent_at=contact.data_consent_at,
-        retention_days=tenant.retention_days,
+        retention_days=company.retention_days,
     )
     return ConversationDetailOut(**to_out(conversation).model_dump(), profile=profile)
 
 
 async def list_messages(
-    tenant_id: PydanticObjectId,
+    company_id: PydanticObjectId,
     conversation_id: PydanticObjectId,
     *,
     cursor: str | None = None,
     limit: int = DEFAULT_LIMIT,
 ) -> Page[MessageOut]:
-    await _get(tenant_id, conversation_id)
-    query = Message.scoped(tenant_id, Message.conversation_id == conversation_id)
+    await _get(company_id, conversation_id)
+    query = Message.scoped(company_id, Message.conversation_id == conversation_id)
     return await paginate(
         query, sort_field="created_at", cursor=cursor, limit=limit, to_item=message_out
     )
 
 
 async def recent_messages(
-    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId, limit: int = 20
+    company_id: PydanticObjectId, conversation_id: PydanticObjectId, limit: int = 20
 ) -> list[Message]:
     """Oldest first, for the assistant's context."""
     messages = (
-        await Message.scoped(tenant_id, Message.conversation_id == conversation_id)
+        await Message.scoped(company_id, Message.conversation_id == conversation_id)
         .sort([("created_at", -1), ("_id", -1)])
         .limit(limit)
         .to_list()
@@ -452,24 +453,24 @@ async def recent_messages(
     return list(reversed(messages))
 
 
-async def find_open_conversation(tenant_id: PydanticObjectId, wa_id: str) -> Conversation | None:
+async def find_open_conversation(company_id: PydanticObjectId, wa_id: str) -> Conversation | None:
     return (
         await Conversation.scoped(
-            tenant_id, Conversation.contact.wa_id == wa_id, Conversation.status != "closed"
+            company_id, Conversation.contact.wa_id == wa_id, Conversation.status != "closed"
         )
         .sort(-Conversation.last_message_at)
         .first_or_none()
     )
 
 
-async def get_message(tenant_id: PydanticObjectId, message_id: PydanticObjectId) -> Message:
-    message = await Message.get_scoped(tenant_id, message_id)
+async def get_message(company_id: PydanticObjectId, message_id: PydanticObjectId) -> Message:
+    message = await Message.get_scoped(company_id, message_id)
     if message is None:
         raise NotFound("El mensaje no existe.")
     return message
 
 
 async def get_conversation(
-    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId
+    company_id: PydanticObjectId, conversation_id: PydanticObjectId
 ) -> Conversation:
-    return await _get(tenant_id, conversation_id)
+    return await _get(company_id, conversation_id)

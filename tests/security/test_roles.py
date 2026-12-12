@@ -8,7 +8,7 @@ from app.modules.auth import service
 from app.modules.auth.dependencies import require_role
 from app.modules.auth.schemas import CurrentUser
 from tests.conftest import ORIGIN
-from tests.factories import PASSWORD, make_tenant_with_owner
+from tests.factories import PASSWORD, make_company_with_owner
 
 probe = APIRouter()
 
@@ -19,9 +19,9 @@ async def owner_only(user: Annotated[CurrentUser, Depends(require_role("owner"))
 
 
 async def test_require_role_lets_owners_in_and_keeps_reception_out(database):
-    tenant, _ = await make_tenant_with_owner()
+    company, _ = await make_company_with_owner()
     await service.create_user(
-        tenant.id,
+        company.id,
         email="camila@example.com",
         name="Camila Rojas",
         role="reception",

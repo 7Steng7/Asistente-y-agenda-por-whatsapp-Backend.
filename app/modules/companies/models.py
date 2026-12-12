@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from pymongo import ASCENDING, IndexModel
 
 from app.core.clock import utcnow
-from app.core.tenancy import TenantDocument
+from app.core.scoping import CompanyDocument
 from app.modules.auth.models import Role
 
 Weekday = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -72,8 +72,8 @@ class Faq(BaseModel):
     answer: str
 
 
-class Tenant(Document):
-    """A business. The only collection without tenant_id: it is the tenant."""
+class Company(Document):
+    """A business. The only collection without company_id: it is the company."""
 
     name: str
     timezone: str
@@ -92,7 +92,7 @@ class Tenant(Document):
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
-        name = "tenants"
+        name = "companies"
         indexes = [  # noqa: RUF012
             IndexModel(
                 [("whatsapp_phone_number_id", ASCENDING)],
@@ -102,7 +102,7 @@ class Tenant(Document):
         ]
 
 
-class Invitation(TenantDocument):
+class Invitation(CompanyDocument):
     """A link to join a business (ADR 0023). Only the SHA-256 of the token is stored."""
 
     email: str
@@ -119,7 +119,7 @@ class Invitation(TenantDocument):
         name = "invitations"
         indexes = [  # noqa: RUF012
             IndexModel([("token_hash", ASCENDING)], unique=True),
-            IndexModel([("tenant_id", ASCENDING), ("email", ASCENDING)]),
+            IndexModel([("company_id", ASCENDING), ("email", ASCENDING)]),
             # Old invitations disappear a month after they expire.
             IndexModel([("expires_at", ASCENDING)], expireAfterSeconds=30 * 24 * 3600),
         ]

@@ -1,17 +1,17 @@
 from app.modules.auth import service
 from app.modules.auth.models import User
-from app.modules.tenants.models import Tenant
+from app.modules.companies.models import Company
 
 PASSWORD = "lluvia de verano en la montaña"
 RECEPTION_PASSWORD = "otra frase larga para recepción"
 
 
-async def make_tenant_with_owner(
+async def make_company_with_owner(
     business: str = "Clínica Dental Ejemplo",
     email: str = "laura@example.com",
     phone_number_id: str | None = None,
-) -> tuple[Tenant, User]:
-    tenant, owner = await service.create_tenant_with_owner(
+) -> tuple[Company, User]:
+    company, owner = await service.create_company_with_owner(
         business_name=business,
         timezone="America/Bogota",
         owner_email=email,
@@ -19,13 +19,13 @@ async def make_tenant_with_owner(
         password=PASSWORD,
     )
     if phone_number_id:
-        await tenant.set({Tenant.whatsapp_phone_number_id: phone_number_id})
-    return tenant, owner
+        await company.set({Company.whatsapp_phone_number_id: phone_number_id})
+    return company, owner
 
 
-async def make_reception(tenant: Tenant, email: str = "camila@example.com") -> User:
+async def make_reception(company: Company, email: str = "camila@example.com") -> User:
     return await service.create_user(
-        tenant.id,
+        company.id,
         email=email,
         name="Camila Rojas",
         role="reception",
@@ -34,7 +34,7 @@ async def make_reception(tenant: Tenant, email: str = "camila@example.com") -> U
 
 
 async def customer_writes(
-    tenant: Tenant,
+    company: Company,
     content: str = "Hola, ¿cuánto cuesta una limpieza?",
     *,
     wa_id: str = "573102342290",
@@ -45,7 +45,7 @@ async def customer_writes(
     from app.modules.conversations import service as conversations
 
     return await conversations.record_incoming(
-        tenant.id,
+        company.id,
         wa_id=wa_id,
         name=name,
         content=content,
@@ -63,7 +63,7 @@ def as_current(user: User):
     return CurrentUser(
         session_id=PydanticObjectId(),
         user_id=user.id,
-        tenant_id=user.tenant_id,
+        company_id=user.company_id,
         role=user.role,
         name=user.name,
         email=user.email,

@@ -30,20 +30,20 @@ async def list_conversations(
     limit: Limit = DEFAULT_LIMIT,
 ) -> Page[ConversationOut]:
     return await service.list_conversations(
-        user.tenant_id, status=status, q=q, cursor=cursor, limit=limit
+        user.company_id, status=status, q=q, cursor=cursor, limit=limit
     )
 
 
 @router.get("/counts", summary="Conversations waiting for or handled by a person")
 async def counts(user: CurrentUserDep) -> CountsOut:
-    return CountsOut(human=await service.count_needing_person(user.tenant_id))
+    return CountsOut(human=await service.count_needing_person(user.company_id))
 
 
 @router.get("/{conversation_id}", summary="Conversation and customer profile")
 async def get_conversation(
     conversation_id: PydanticObjectId, user: CurrentUserDep
 ) -> ConversationDetailOut:
-    return await service.get_detail(user.tenant_id, conversation_id)
+    return await service.get_detail(user.company_id, conversation_id)
 
 
 @router.get("/{conversation_id}/messages", summary="Messages, newest first")
@@ -53,7 +53,7 @@ async def list_messages(
     cursor: str | None = None,
     limit: Limit = DEFAULT_LIMIT,
 ) -> Page[MessageOut]:
-    return await service.list_messages(user.tenant_id, conversation_id, cursor=cursor, limit=limit)
+    return await service.list_messages(user.company_id, conversation_id, cursor=cursor, limit=limit)
 
 
 @router.post(
