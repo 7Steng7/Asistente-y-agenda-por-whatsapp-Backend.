@@ -235,11 +235,17 @@ async def set_outcome(
 
 
 async def mark_sent(
-    tenant_id: PydanticObjectId, message_id: PydanticObjectId, wa_message_id: str | None
+    tenant_id: PydanticObjectId,
+    message_id: PydanticObjectId,
+    wa_message_id: str | None,
+    status: DeliveryStatus = "sent",
 ) -> None:
     message = await Message.get_scoped(tenant_id, message_id)
     if message and message.delivery_status == "pending":
-        await message.set({Message.wa_message_id: wa_message_id, Message.delivery_status: "sent"})
+        await message.set({Message.wa_message_id: wa_message_id, Message.delivery_status: status})
+        await events.publish(
+            tenant_id, {"type": "message.updated", "conversation_id": str(message.conversation_id)}
+        )
 
 
 async def mark_failed(tenant_id: PydanticObjectId, message_id: PydanticObjectId) -> None:
@@ -421,6 +427,23 @@ async def recent_messages(
         .to_list()
     )
     return list(reversed(messages))
+
+
+async def find_open_conversation(tenant_id: PydanticObjectId, wa_id: str) -> Conversation | None:
+    return (
+        await Conversation.scoped(
+            tenant_id, Conversation.contact.wa_id == wa_id, Conversation.status != "closed"
+        )
+        .sort(-Conversation.last_message_at)
+        .first_or_none()
+    )
+
+
+async def get_message(tenant_id: PydanticObjectId, message_id: PydanticObjectId) -> Message:
+    message = await Message.get_scoped(tenant_id, message_id)
+    if message is None:
+        raise NotFound("El mensaje no existe.")
+    return message
 
 
 async def get_conversation(

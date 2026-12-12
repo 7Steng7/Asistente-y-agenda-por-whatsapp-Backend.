@@ -12,6 +12,7 @@ from app.core.config import get_settings
 MONGO_IMAGE = "mongodb/mongodb-atlas-local:8"
 REDIS_IMAGE = "redis:8-alpine"
 ORIGIN = "http://localhost:5173"
+WHATSAPP_APP_SECRET = "test-app-secret-" + "w" * 32
 
 
 @pytest.fixture(scope="session")
@@ -55,6 +56,9 @@ def test_env(mongodb_uri: str, redis_url: str) -> Iterator[None]:
         "PASSWORD_PEPPER": "test-password-pepper-" + "p" * 32,
         "ALLOWED_ORIGINS": f'["{ORIGIN}"]',
         "REDIS_URL": redis_url,
+        "WHATSAPP_APP_SECRET": WHATSAPP_APP_SECRET,
+        "WHATSAPP_VERIFY_TOKEN": "test-verify-token",
+        "WHATSAPP_ACCESS_TOKEN": "test-access-token",
     }
     previous = {key: os.environ.get(key) for key in values}
     os.environ.update(values)

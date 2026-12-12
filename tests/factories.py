@@ -6,15 +6,20 @@ PASSWORD = "lluvia de verano en la montaña"
 
 
 async def make_tenant_with_owner(
-    business: str = "Clínica Dental Ejemplo", email: str = "laura@example.com"
+    business: str = "Clínica Dental Ejemplo",
+    email: str = "laura@example.com",
+    phone_number_id: str | None = None,
 ) -> tuple[Tenant, User]:
-    return await service.create_tenant_with_owner(
+    tenant, owner = await service.create_tenant_with_owner(
         business_name=business,
         timezone="America/Bogota",
         owner_email=email,
         owner_name="Laura Méndez",
         password=PASSWORD,
     )
+    if phone_number_id:
+        await tenant.set({Tenant.whatsapp_phone_number_id: phone_number_id})
+    return tenant, owner
 
 
 async def make_reception(tenant: Tenant, email: str = "camila@example.com") -> User:

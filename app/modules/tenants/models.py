@@ -2,6 +2,7 @@ from datetime import datetime
 
 from beanie import Document
 from pydantic import Field
+from pymongo import ASCENDING, IndexModel
 
 from app.core.clock import utcnow
 
@@ -12,7 +13,16 @@ class Tenant(Document):
     name: str
     timezone: str
     retention_days: int = 90
+    # Number the business connected in Meta. Webhook messages are routed by it.
+    whatsapp_phone_number_id: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
         name = "tenants"
+        indexes = [  # noqa: RUF012
+            IndexModel(
+                [("whatsapp_phone_number_id", ASCENDING)],
+                unique=True,
+                partialFilterExpression={"whatsapp_phone_number_id": {"$type": "string"}},
+            )
+        ]

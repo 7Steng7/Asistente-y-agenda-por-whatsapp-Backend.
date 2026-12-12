@@ -23,11 +23,26 @@ class Settings(BaseSettings):
     allowed_origins: list[str] = ["http://localhost:5173"]
     redis_url: str = "redis://localhost:6379/0"
 
+    # WhatsApp Cloud API (ADR 0007). Without them the webhook rejects every request.
+    whatsapp_app_secret: SecretStr | None = None
+    whatsapp_verify_token: SecretStr | None = None
+    whatsapp_access_token: SecretStr | None = None
+    whatsapp_graph_url: str = "https://graph.facebook.com/v24.0"
+
     @field_validator("session_secret", "password_pepper")
     @classmethod
     def long_enough(cls, value: SecretStr) -> SecretStr:
         if len(value.get_secret_value()) < MIN_SECRET_LENGTH:
             raise ValueError(f"must have at least {MIN_SECRET_LENGTH} characters")
+        return value
+
+    @field_validator(
+        "whatsapp_app_secret", "whatsapp_verify_token", "whatsapp_access_token", mode="before"
+    )
+    @classmethod
+    def empty_means_missing(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
         return value
 
 

@@ -3,10 +3,17 @@ import re
 from httpx import AsyncClient
 
 # Every other route must require a session (ADR 0015).
-PUBLIC_ROUTES = {
+OPEN_ROUTES = {
     ("GET", "/api/v1/health"),
     ("POST", "/api/v1/auth/login"),
 }
+# No session either: Meta authenticates them with its signature or verify token.
+# Their own tests check that a missing signature is rejected.
+WEBHOOK_ROUTES = {
+    ("GET", "/api/v1/webhooks/whatsapp"),
+    ("POST", "/api/v1/webhooks/whatsapp"),
+}
+PUBLIC_ROUTES = OPEN_ROUTES | WEBHOOK_ROUTES
 ANY_ID = "507f1f77bcf86cd799439011"
 
 
@@ -28,5 +35,5 @@ async def test_every_private_route_rejects_requests_without_a_session(client: As
             open_routes.append((method, path, response.status_code))
     assert open_routes == []
 
-    for method, path in PUBLIC_ROUTES:
+    for method, path in OPEN_ROUTES:
         assert (await client.request(method, path, json={})).status_code != 401

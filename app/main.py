@@ -13,6 +13,7 @@ from app.modules.auth.router import public_router as auth_public_router
 from app.modules.auth.router import router as auth_router
 from app.modules.conversations.router import router as conversations_router
 from app.modules.conversations.socket import router as panel_socket_router
+from app.modules.whatsapp.router import simulator_router, webhook_router
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 WEBHOOK_PREFIX = "/api/v1/webhooks/"
@@ -73,5 +74,8 @@ def create_app() -> FastAPI:
     api.include_router(auth_router)
     api.include_router(conversations_router)
     api.include_router(panel_socket_router)
+    api.include_router(webhook_router)
+    if settings.environment != "production":
+        api.include_router(simulator_router)
     app.include_router(api)
     return app

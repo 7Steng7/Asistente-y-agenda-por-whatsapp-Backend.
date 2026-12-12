@@ -34,3 +34,12 @@ def test_refuses_to_start_without_secrets(missing):
 def test_rejects_short_secrets(field):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **{**VALID, field: "too-short"})
+
+
+@pytest.mark.parametrize(
+    "field", ["whatsapp_app_secret", "whatsapp_verify_token", "whatsapp_access_token"]
+)
+def test_empty_whatsapp_credentials_count_as_missing(field):
+    """An empty app secret would let anyone sign webhook requests."""
+    settings = Settings(_env_file=None, **{**VALID, field: "  "})
+    assert getattr(settings, field) is None
