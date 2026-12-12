@@ -13,6 +13,7 @@ import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
+from app.core.config import get_settings
 from app.core.errors import Unauthorized, WeakPassword
 
 # --- Passwords -------------------------------------------------------------------------------
@@ -133,3 +134,11 @@ def decode_session_token(token: str, secret: str) -> str:
     if not isinstance(session_id, str) or not session_id:
         raise Unauthorized
     return session_id
+
+
+# --- Origins ---------------------------------------------------------------------------------
+
+
+def is_allowed_origin(origin: str) -> bool:
+    """CSRF and cross-site WebSocket protection (ADR 0015)."""
+    return origin in get_settings().allowed_origins

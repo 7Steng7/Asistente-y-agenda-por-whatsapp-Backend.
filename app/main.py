@@ -8,8 +8,11 @@ from app.core.config import get_settings
 from app.core.db import init_db
 from app.core.errors import TooManyRequests, problem, register_error_handlers
 from app.core.redis import close_redis
+from app.core.security import is_allowed_origin
 from app.modules.auth.router import public_router as auth_public_router
 from app.modules.auth.router import router as auth_router
+from app.modules.conversations.router import router as conversations_router
+from app.modules.conversations.socket import router as panel_socket_router
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 WEBHOOK_PREFIX = "/api/v1/webhooks/"
@@ -42,7 +45,7 @@ def create_app() -> FastAPI:
         # CSRF (ADR 0015): browsers always send Origin on these methods. Servers such as the
         # WhatsApp webhook send none and authenticate in another way.
         origin = request.headers.get("origin")
-        if request.method in UNSAFE_METHODS and origin and origin not in settings.allowed_origins:
+        if request.method in UNSAFE_METHODS and origin and not is_allowed_origin(origin):
             return problem(request, 403, "Origin not allowed.")
         return await call_next(request)
 
@@ -68,5 +71,7 @@ def create_app() -> FastAPI:
 
     api.include_router(auth_public_router)
     api.include_router(auth_router)
+    api.include_router(conversations_router)
+    api.include_router(panel_socket_router)
     app.include_router(api)
     return app

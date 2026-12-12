@@ -16,14 +16,18 @@ from app.modules.auth.schemas import CurrentUser
 SESSION_COOKIE = "atiende_session"
 
 
-async def get_current_user(
-    session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
-) -> CurrentUser:
+async def authenticate(session_token: str | None) -> CurrentUser:
     """Signature and expiry first, so a forged cookie never reaches the database."""
     if not session_token:
         raise Unauthorized
     secret = get_settings().session_secret.get_secret_value()
-    user = await service.resolve_session(decode_session_token(session_token, secret))
+    return await service.resolve_session(decode_session_token(session_token, secret))
+
+
+async def get_current_user(
+    session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+) -> CurrentUser:
+    user = await authenticate(session_token)
     await rate_limit.hit(f"tenant:{user.tenant_id}", limit=600, window_seconds=60)
     return user
 

@@ -15,3 +15,34 @@ async def make_tenant_with_owner(
         owner_name="Laura Méndez",
         password=PASSWORD,
     )
+
+
+async def make_reception(tenant: Tenant, email: str = "camila@example.com") -> User:
+    return await service.create_user(
+        tenant.id,
+        email=email,
+        name="Camila Rojas",
+        role="reception",
+        password="otra frase larga para recepción",
+    )
+
+
+async def customer_writes(
+    tenant: Tenant,
+    content: str = "Hola, ¿cuánto cuesta una limpieza?",
+    *,
+    wa_id: str = "573102342290",
+    name: str | None = "Andrea Gómez",
+    wa_message_id: str | None = None,
+    channel: str = "whatsapp",
+):
+    from app.modules.conversations import service as conversations
+
+    return await conversations.record_incoming(
+        tenant.id,
+        wa_id=wa_id,
+        name=name,
+        content=content,
+        wa_message_id=wa_message_id,
+        channel=channel,
+    )
