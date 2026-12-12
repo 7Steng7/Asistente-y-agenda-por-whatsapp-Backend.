@@ -2,11 +2,13 @@ import secrets
 from datetime import datetime, time
 from typing import Literal
 
-from beanie import Document
+from beanie import Document, PydanticObjectId
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pymongo import ASCENDING, IndexModel
 
 from app.core.clock import utcnow
+from app.core.tenancy import TenantDocument
+from app.modules.auth.models import Role
 
 Weekday = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 WEEKDAYS: list[Weekday] = [
@@ -95,4 +97,27 @@ class Tenant(Document):
                 unique=True,
                 partialFilterExpression={"whatsapp_phone_number_id": {"$type": "string"}},
             )
+        ]
+
+
+class Invitation(TenantDocument):
+    """A link to join a business (ADR 0023). Only the SHA-256 of the token is stored."""
+
+    email: str
+    name: str
+    role: Role
+    token_hash: str
+    invited_by: PydanticObjectId
+    invited_by_name: str
+    created_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime
+    accepted_at: datetime | None = None
+
+    class Settings:
+        name = "invitations"
+        indexes = [  # noqa: RUF012
+            IndexModel([("token_hash", ASCENDING)], unique=True),
+            IndexModel([("tenant_id", ASCENDING), ("email", ASCENDING)]),
+            # Old invitations disappear a month after they expire.
+            IndexModel([("expires_at", ASCENDING)], expireAfterSeconds=30 * 24 * 3600),
         ]

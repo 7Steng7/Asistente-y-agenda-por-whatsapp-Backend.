@@ -35,7 +35,7 @@ class LoginResult:
     expires_at: datetime
 
 
-def _normalize_email(email: str) -> str:
+def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
@@ -50,7 +50,7 @@ async def _hash(password: str) -> str:
 
 async def login(email: str, password: str) -> LoginResult:
     # The only lookups without a tenant filter: the tenant comes from the user found here.
-    user = await User.find_one(User.email == _normalize_email(email))
+    user = await User.find_one(User.email == normalize_email(email))
     if user is None or not user.is_active:
         await asyncio.to_thread(spend_password_check_time, password, _pepper())
         raise InvalidCredentials
@@ -118,7 +118,7 @@ async def create_user(
     tenant = await Tenant.get(tenant_id)
     if tenant is None:
         raise NotFound("The business does not exist.")
-    email = _normalize_email(email)
+    email = normalize_email(email)
     check_password_policy(password, context=[email, name, tenant.name])
     user = User(
         tenant_id=tenant_id, email=email, name=name, role=role, password_hash=await _hash(password)

@@ -98,6 +98,8 @@ class Message(TenantDocument):
     wa_message_id: str | None = None
     source: str | None = None
     unanswered: bool = False
+    # The team already turned this unanswered question into a FAQ, or dismissed it.
+    suggestion_closed: bool = False
     delivery_status: DeliveryStatus | None = None
     # What the assistant did to answer (tools, sources, tokens). Shown in the simulator.
     trace: dict[str, Any] | None = None

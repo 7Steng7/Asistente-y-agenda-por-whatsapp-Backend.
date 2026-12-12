@@ -3,6 +3,7 @@ from app.modules.auth.models import User
 from app.modules.tenants.models import Tenant
 
 PASSWORD = "lluvia de verano en la montaña"
+RECEPTION_PASSWORD = "otra frase larga para recepción"
 
 
 async def make_tenant_with_owner(
@@ -28,7 +29,7 @@ async def make_reception(tenant: Tenant, email: str = "camila@example.com") -> U
         email=email,
         name="Camila Rojas",
         role="reception",
-        password="otra frase larga para recepción",
+        password=RECEPTION_PASSWORD,
     )
 
 

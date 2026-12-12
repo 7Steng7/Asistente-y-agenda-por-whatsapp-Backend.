@@ -160,7 +160,7 @@ async def _answer_once(
         draft.text[:WHATSAPP_LIMIT],
         source=draft.source,
         unanswered=draft.handoff == "no_information",
-        trace=_trace(draft, usage),
+        trace=_trace(draft, usage, waiting.content),
     )
     usage.reset()  # the next reply starts its own count
 
@@ -317,8 +317,8 @@ def _to_claude(history: list[Message]) -> list[dict[str, Any]]:
     return messages
 
 
-def _trace(draft: Draft, usage: Usage) -> dict[str, Any]:
-    return {
+def _trace(draft: Draft, usage: Usage, question: str) -> dict[str, Any]:
+    trace = {
         "model": draft.model,
         "steps": draft.steps,
         "tools": draft.tools,
@@ -330,6 +330,9 @@ def _trace(draft: Draft, usage: Usage) -> dict[str, Any]:
         "cache_read_tokens": usage.cache_read_tokens,
         "cost_usd": round(usage.cost_usd, 8),
     }
+    if draft.handoff == "no_information":
+        trace["question"] = question  # shown to the team as a FAQ suggestion
+    return trace
 
 
 async def _hand_over(

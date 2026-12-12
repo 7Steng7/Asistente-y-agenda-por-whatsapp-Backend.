@@ -13,7 +13,7 @@ from app.modules.knowledge.models import (
     KnowledgeChunk,
     KnowledgeEntry,
 )
-from app.modules.tenants.models import Tenant
+from app.modules.tenants.models import Invitation, Tenant
 
 DOCUMENT_MODELS = [
     Tenant,
@@ -26,6 +26,7 @@ DOCUMENT_MODELS = [
     KnowledgeChunk,
     Appointment,
     AppointmentSlot,
+    Invitation,
 ]
 
 

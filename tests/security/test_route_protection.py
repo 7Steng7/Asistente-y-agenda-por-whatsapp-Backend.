@@ -6,6 +6,7 @@ from httpx import AsyncClient
 OPEN_ROUTES = {
     ("GET", "/api/v1/health"),
     ("POST", "/api/v1/auth/login"),
+    ("POST", "/api/v1/auth/invitations/accept"),
 }
 # No session either: Meta authenticates them with its signature or verify token.
 # Their own tests check that a missing signature is rejected.

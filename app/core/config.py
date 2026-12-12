@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     mongodb_db: str = "atiende"
     session_secret: SecretStr
     password_pepper: SecretStr
+    # Where the panel lives; invitation links point here.
+    panel_url: str = "http://localhost:5173"
     allowed_origins: list[str] = ["http://localhost:5173"]
     redis_url: str = "redis://localhost:6379/0"
 
