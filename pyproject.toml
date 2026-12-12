@@ -8,6 +8,8 @@ dependencies = [
     "fastapi>=0.167.0",
     "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
+    "redis[hiredis]>=7,<8",
+    "saq[redis]>=0.26.5",
     "uvicorn[standard]>=0.56.0",
 ]
 

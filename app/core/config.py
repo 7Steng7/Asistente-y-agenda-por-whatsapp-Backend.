@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     session_secret: SecretStr
     password_pepper: SecretStr
     allowed_origins: list[str] = ["http://localhost:5173"]
+    redis_url: str = "redis://localhost:6379/0"
 
     @field_validator("session_secret", "password_pepper")
     @classmethod
