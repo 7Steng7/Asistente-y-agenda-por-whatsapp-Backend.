@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     whatsapp_access_token: SecretStr | None = None
     whatsapp_graph_url: str = "https://graph.facebook.com/v24.0"
 
+    # Claude (ADR 0009). Haiku answers; Sonnet only retries what Haiku could not finish.
+    anthropic_api_key: SecretStr | None = None
+    assistant_model: str = "claude-haiku-5-5"
+    assistant_fallback_model: str = "claude-sonnet-5-5"
+
     @field_validator("session_secret", "password_pepper")
     @classmethod
     def long_enough(cls, value: SecretStr) -> SecretStr:
@@ -37,7 +42,11 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "whatsapp_app_secret", "whatsapp_verify_token", "whatsapp_access_token", mode="before"
+        "whatsapp_app_secret",
+        "whatsapp_verify_token",
+        "whatsapp_access_token",
+        "anthropic_api_key",
+        mode="before",
     )
     @classmethod
     def empty_means_missing(cls, value: object) -> object:

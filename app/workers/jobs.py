@@ -4,6 +4,8 @@ from typing import Any
 
 from beanie import PydanticObjectId
 
+from app.modules.assistant import llm
+from app.modules.assistant import service as assistant
 from app.modules.whatsapp import client as whatsapp_client
 from app.modules.whatsapp import service as whatsapp
 
@@ -13,8 +15,23 @@ async def deliver_message(ctx: dict[str, Any], *, tenant_id: str, message_id: st
     try:
         await whatsapp.deliver(tenant, message)
     except whatsapp_client.TemporaryError:
-        job = ctx.get("job")
-        if job is not None and job.attempts > job.retries:
+        if _last_attempt(ctx):
             await whatsapp.give_up_delivery(tenant, message)
             return
         raise
+
+
+async def reply_to_customer(ctx: dict[str, Any], *, tenant_id: str, conversation_id: str) -> None:
+    tenant, conversation = PydanticObjectId(tenant_id), PydanticObjectId(conversation_id)
+    try:
+        await assistant.reply(tenant, conversation)
+    except llm.TemporaryError:
+        if _last_attempt(ctx):
+            await assistant.give_up(tenant, conversation)
+            return
+        raise
+
+
+def _last_attempt(ctx: dict[str, Any]) -> bool:
+    job = ctx.get("job")
+    return job is not None and job.attempts > job.retries

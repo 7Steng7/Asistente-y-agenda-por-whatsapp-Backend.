@@ -1,10 +1,15 @@
 from datetime import datetime
 
 from beanie import Document
-from pydantic import Field
+from pydantic import BaseModel, Field
 from pymongo import ASCENDING, IndexModel
 
 from app.core.clock import utcnow
+
+
+class Faq(BaseModel):
+    question: str
+    answer: str
 
 
 class Tenant(Document):
@@ -15,6 +20,9 @@ class Tenant(Document):
     retention_days: int = 90
     # Number the business connected in Meta. Webhook messages are routed by it.
     whatsapp_phone_number_id: str | None = None
+    # What the assistant may tell customers. Anything else goes to a person (ADR 0009).
+    about: str = ""
+    faqs: list[Faq] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:

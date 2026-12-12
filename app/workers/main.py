@@ -23,7 +23,7 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 settings = {
     "queue": get_queue(),
-    "functions": [jobs.deliver_message],
+    "functions": [jobs.deliver_message, jobs.reply_to_customer],
     "concurrency": 10,
     "startup": startup,
     "shutdown": shutdown,

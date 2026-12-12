@@ -55,6 +55,8 @@ class Conversation(TenantDocument):
     last_message: LastMessage
     last_message_at: datetime
     last_customer_message_at: datetime | None = None
+    # Times the assistant saw the customer try to change its rules.
+    manipulation_flags: int = 0
     created_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime
 
