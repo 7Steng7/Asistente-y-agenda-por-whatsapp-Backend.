@@ -14,6 +14,7 @@ from app.modules.knowledge.models import (
     KnowledgeEntry,
 )
 from app.modules.tenants.models import Invitation, Tenant
+from app.modules.usage.models import UsageMonth
 
 DOCUMENT_MODELS = [
     Tenant,
@@ -27,6 +28,7 @@ DOCUMENT_MODELS = [
     Appointment,
     AppointmentSlot,
     Invitation,
+    UsageMonth,
 ]
 
 

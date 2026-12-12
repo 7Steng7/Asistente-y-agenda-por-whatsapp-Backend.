@@ -17,6 +17,7 @@ from app.modules.conversations.socket import router as panel_socket_router
 from app.modules.knowledge.router import router as knowledge_router
 from app.modules.tenants.router import invitation_router, team_router
 from app.modules.tenants.router import router as tenant_router
+from app.modules.usage.router import router as usage_router
 from app.modules.whatsapp.router import simulator_router, webhook_router
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -82,6 +83,7 @@ def create_app() -> FastAPI:
     api.include_router(tenant_router)
     api.include_router(team_router)
     api.include_router(knowledge_router)
+    api.include_router(usage_router)
     api.include_router(appointments_router)
     api.include_router(webhook_router)
     if settings.environment != "production":

@@ -87,6 +87,8 @@ class Tenant(Document):
     services: list[Service] = Field(default_factory=list)
     opening_hours: dict[Weekday, list[TimeRange]] = Field(default_factory=dict)
     booking: BookingRules = Field(default_factory=BookingRules)
+    # Set by the platform, not by the business: the platform pays for the AI (ADR 0024).
+    ai_monthly_budget_usd: float = 10.0
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:

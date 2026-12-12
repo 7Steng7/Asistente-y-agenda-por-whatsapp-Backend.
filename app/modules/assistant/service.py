@@ -22,6 +22,7 @@ from app.modules.conversations.models import Contact, Conversation, Message
 from app.modules.knowledge import service as knowledge
 from app.modules.knowledge import voyage
 from app.modules.tenants.models import Tenant
+from app.modules.usage import service as spend
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ HANDOFF_LABELS = {
     "refusal": "el asistente no pudo responder",
     "assistant_failed": "el asistente no pudo responder",
     "assistant_unavailable": "el servicio de IA no estuvo disponible",
+    "ai_budget_exhausted": "se alcanzó el tope mensual de IA del negocio",
 }
 
 
@@ -148,6 +150,13 @@ async def _answer_once(
         )
         await contact.set({Contact.privacy_notice_sent_at: utcnow()})
 
+    if await spend.is_exhausted(tenant_id):  # soft cut at 100% of the monthly budget
+        await conversations.add_assistant_message(
+            tenant_id, conversation_id, prompt.HANDOFF_MESSAGE, trace={"kind": "handoff"}
+        )
+        await _hand_over(tenant_id, conversation_id, "ai_budget_exhausted")
+        return False
+
     draft = await _draft(tenant, conversation, history, usage)
 
     latest = await conversations.recent_messages(tenant_id, conversation_id, limit=1)
@@ -163,6 +172,7 @@ async def _answer_once(
         trace=_trace(draft, usage, waiting.content),
     )
     usage.reset()  # the next reply starts its own count
+    await spend.count_reply(tenant_id)
 
     handoff = draft.handoff
     if draft.manipulation:
@@ -222,6 +232,13 @@ async def _run(
             messages=list(messages),
         )
         usage.add(response)
+        await spend.record_claude(
+            context.tenant.id,
+            response.model,
+            response.usage.input_tokens,
+            response.usage.output_tokens,
+            response.usage.cache_read_input_tokens or 0,
+        )
         draft.steps = step
 
         if response.stop_reason == "refusal":

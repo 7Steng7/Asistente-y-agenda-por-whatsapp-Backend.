@@ -14,6 +14,7 @@ from app.modules.knowledge import voyage
 from app.modules.knowledge.chunking import split_text
 from app.modules.knowledge.models import VECTOR_INDEX, KnowledgeChunk, KnowledgeEntry
 from app.modules.knowledge.schemas import EntryOut
+from app.modules.usage import service as usage
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +107,7 @@ async def index_entry(tenant_id: PydanticObjectId, entry_id: PydanticObjectId) -
         await mark_failed(tenant_id, entry_id)
         return
 
+    await usage.record_embeddings(tenant_id, embeddings.tokens)
     await KnowledgeChunk.scoped(tenant_id, KnowledgeChunk.entry_id == entry.id).delete()
     if texts:
         await KnowledgeChunk.insert_many(
@@ -148,6 +150,7 @@ async def has_ready_entries(tenant_id: PydanticObjectId) -> bool:
 async def search(tenant_id: PydanticObjectId, query: str) -> SearchResult:
     """Raises voyage.TemporaryError or voyage.PermanentError."""
     embeddings = await voyage.embed([query], "query")
+    await usage.record_embeddings(tenant_id, embeddings.tokens)
     pipeline = [
         {
             "$vectorSearch": {
