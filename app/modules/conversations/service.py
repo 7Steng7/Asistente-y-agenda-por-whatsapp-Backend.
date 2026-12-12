@@ -24,12 +24,14 @@ from app.modules.conversations.models import (
     LastMessage,
     Message,
     Outcome,
+    Proposal,
 )
 from app.modules.conversations.schemas import (
     ConversationDetailOut,
     ConversationOut,
     CustomerProfile,
     MessageOut,
+    NextAppointment,
 )
 from app.modules.tenants.models import Tenant
 
@@ -224,6 +226,20 @@ async def hand_over_to_person(
     await _set_status(conversation, "human", None, f"Traspaso a persona · motivo: {reason}")
 
 
+async def add_system_note(
+    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId, content: str
+) -> None:
+    """A line in the chat for the team, e.g. "Cita agendada". The assistant does not read it."""
+    await _add_message(await _get(tenant_id, conversation_id), "system", content)
+
+
+async def set_proposal(
+    tenant_id: PydanticObjectId, conversation_id: PydanticObjectId, proposal: Proposal | None
+) -> None:
+    conversation = await _get(tenant_id, conversation_id)
+    await conversation.set({Conversation.proposal: proposal})
+
+
 async def set_outcome(
     tenant_id: PydanticObjectId, conversation_id: PydanticObjectId, outcome: Outcome
 ) -> None:
@@ -389,13 +405,20 @@ async def get_detail(
     tenant = await Tenant.get(tenant_id)
     if tenant is None:
         raise NotFound("El negocio no existe.")
+    from app.modules.appointments import service as appointments  # it depends on this module
+
+    upcoming = await appointments.upcoming_for_contact(tenant_id, contact.id)
     profile = CustomerProfile(
         customer_since=contact.created_at,
-        next_appointment=None,  # filled in by the appointments module
+        next_appointment=(
+            NextAppointment(service=upcoming[0].service_name, starts_at=upcoming[0].starts_at)
+            if upcoming
+            else None
+        ),
         conversation_count=await Conversation.scoped(
             tenant_id, Conversation.contact.id == contact.id
         ).count(),
-        attended_appointment_count=0,
+        attended_appointment_count=await appointments.attended_count(tenant_id, contact.id),
         data_consent_at=contact.data_consent_at,
         retention_days=tenant.retention_days,
     )

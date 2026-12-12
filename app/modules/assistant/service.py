@@ -15,6 +15,7 @@ from app.core import rate_limit
 from app.core.clock import utcnow
 from app.core.config import get_settings
 from app.core.errors import TooManyRequests
+from app.modules.appointments import assistant_tools as scheduling
 from app.modules.assistant import llm, prompt
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Contact, Conversation, Message
@@ -147,7 +148,7 @@ async def _answer_once(
         )
         await contact.set({Contact.privacy_notice_sent_at: utcnow()})
 
-    draft = await _draft(tenant, history, usage)
+    draft = await _draft(tenant, conversation, history, usage)
 
     latest = await conversations.recent_messages(tenant_id, conversation_id, limit=1)
     if latest and latest[-1].author == "customer" and latest[-1].id != waiting.id:
@@ -175,13 +176,23 @@ async def _answer_once(
     return True
 
 
-async def _draft(tenant: Tenant, history: list[Message], usage: Usage) -> Draft:
+async def _draft(
+    tenant: Tenant, conversation: Conversation, history: list[Message], usage: Usage
+) -> Draft:
     settings = get_settings()
     messages = _to_claude(history)
-    tools = prompt.tools(with_search=await knowledge.has_ready_entries(tenant.id))
+    with_scheduling = scheduling.enabled(tenant)
+    tools = prompt.tools(
+        with_search=await knowledge.has_ready_entries(tenant.id), with_scheduling=with_scheduling
+    )
+    state = await scheduling.customer_state(tenant, conversation) if with_scheduling else ""
+    system = prompt.system(tenant, state)
+    context = scheduling.Context(
+        tenant=tenant, conversation=conversation, waiting_message_id=history[-1].id
+    )
     for model in (settings.assistant_model, settings.assistant_fallback_model):
         try:
-            return await _run(model, tenant, messages, tools, usage)
+            return await _run(model, context, system, messages, tools, usage)
         except _Unfinished:
             logger.warning("%s did not finish a reply", model)
         except anthropic.APIStatusError as exc:
@@ -192,14 +203,14 @@ async def _draft(tenant: Tenant, history: list[Message], usage: Usage) -> Draft:
 
 async def _run(
     model: str,
-    tenant: Tenant,
+    context: scheduling.Context,
+    system: list[dict[str, Any]],
     history: list[dict[str, Any]],
     tools: list[dict[str, Any]],
     usage: Usage,
 ) -> Draft:
     draft = Draft(text="", model=model)
     messages: list[dict[str, Any]] = list(history)
-    system = prompt.system(tenant)
     for step in range(1, MAX_STEPS + 1):
         response = await _call(
             model=model,
@@ -225,7 +236,7 @@ async def _run(
 
         messages.append({"role": "assistant", "content": response.content})
         results = [
-            await _use_tool(tenant, draft, block.id, block.name, block.input)
+            await _use_tool(context, draft, block.id, block.name, block.input)
             for block in response.content
             if block.type == "tool_use"
         ]
@@ -245,12 +256,16 @@ async def _call(**params: Any) -> ClaudeMessage:
 
 
 async def _use_tool(
-    tenant: Tenant, draft: Draft, tool_use_id: str, name: str, arguments: Any
+    context: scheduling.Context, draft: Draft, tool_use_id: str, name: str, arguments: Any
 ) -> dict[str, Any]:
     draft.tools.append({"name": name, "input": arguments})
     is_error = False
-    if name == "search_knowledge":
-        content, is_error = await _search(tenant, draft, str(arguments.get("query", "")))
+    if name in scheduling.NAMES:
+        result = await scheduling.run(context, name, arguments)
+        content, is_error = result.content, result.is_error
+    elif name == "search_knowledge":
+        query = str(arguments.get("query", ""))
+        content, is_error = await _search(context.tenant, draft, query)
     elif name == "hand_over_to_person":
         draft.handoff = draft.handoff or str(arguments.get("reason", "customer_request"))
         content = "Listo. Una persona del equipo continuará la conversación."

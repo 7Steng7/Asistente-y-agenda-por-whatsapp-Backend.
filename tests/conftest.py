@@ -122,6 +122,22 @@ def jobs(monkeypatch: pytest.MonkeyPatch) -> RecordedJobs:
 
 
 @pytest.fixture
+def events(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """Events published to the panel, still sent to Redis."""
+    from app.core import events as panel_events
+
+    published: list[dict] = []
+    original = panel_events.publish
+
+    async def record(tenant_id: object, event: dict) -> None:
+        published.append(event)
+        await original(tenant_id, event)
+
+    monkeypatch.setattr(panel_events, "publish", record)
+    return published
+
+
+@pytest.fixture
 async def client(database: None) -> AsyncIterator[AsyncClient]:
     from app.main import create_app
 

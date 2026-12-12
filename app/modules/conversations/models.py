@@ -46,6 +46,19 @@ class LastMessage(BaseModel):
     created_at: datetime
 
 
+class Proposal(BaseModel):
+    """A change the assistant offered and the customer still has to accept (ADR 0022)."""
+
+    action: Literal["book", "reschedule", "cancel"]
+    summary: str
+    service_id: str | None = None
+    appointment_id: PydanticObjectId | None = None
+    starts_at: datetime | None = None
+    created_at: datetime
+    # Latest customer message when it was offered: confirming needs a newer one.
+    after_message_id: PydanticObjectId
+
+
 class Conversation(TenantDocument):
     contact: ContactRef
     channel: Channel = "whatsapp"
@@ -57,6 +70,7 @@ class Conversation(TenantDocument):
     last_customer_message_at: datetime | None = None
     # Times the assistant saw the customer try to change its rules.
     manipulation_flags: int = 0
+    proposal: Proposal | None = None
     created_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime
 

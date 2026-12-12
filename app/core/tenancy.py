@@ -13,8 +13,10 @@ class TenantDocument(Document):
     tenant_id: PydanticObjectId
 
     @classmethod
-    def scoped(cls, tenant_id: PydanticObjectId, *filters: Any) -> FindMany[Self]:
-        return cls.find(cls.tenant_id == tenant_id, *filters)
+    def scoped(
+        cls, tenant_id: PydanticObjectId, *filters: Any, session: Any = None
+    ) -> FindMany[Self]:
+        return cls.find(cls.tenant_id == tenant_id, *filters, session=session)
 
     @classmethod
     async def get_scoped(

@@ -9,6 +9,7 @@ from app.core.db import init_db
 from app.core.errors import TooManyRequests, problem, register_error_handlers
 from app.core.redis import close_redis
 from app.core.security import is_allowed_origin
+from app.modules.appointments.router import router as appointments_router
 from app.modules.auth.router import public_router as auth_public_router
 from app.modules.auth.router import router as auth_router
 from app.modules.conversations.router import router as conversations_router
@@ -76,6 +77,7 @@ def create_app() -> FastAPI:
     api.include_router(conversations_router)
     api.include_router(panel_socket_router)
     api.include_router(knowledge_router)
+    api.include_router(appointments_router)
     api.include_router(webhook_router)
     if settings.environment != "production":
         api.include_router(simulator_router)

@@ -4,6 +4,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.operations import SearchIndexModel
 
 from app.core.config import Settings
+from app.modules.appointments.models import Appointment, AppointmentSlot
 from app.modules.auth.models import Session, User
 from app.modules.conversations.models import Contact, Conversation, Message
 from app.modules.knowledge.models import (
@@ -23,6 +24,8 @@ DOCUMENT_MODELS = [
     Message,
     KnowledgeEntry,
     KnowledgeChunk,
+    Appointment,
+    AppointmentSlot,
 ]
 
 

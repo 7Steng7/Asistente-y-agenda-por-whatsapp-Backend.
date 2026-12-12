@@ -1,10 +1,68 @@
-from datetime import datetime
+import secrets
+from datetime import datetime, time
+from typing import Literal
 
 from beanie import Document
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pymongo import ASCENDING, IndexModel
 
 from app.core.clock import utcnow
+
+Weekday = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+WEEKDAYS: list[Weekday] = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+]
+
+
+class TimeRange(BaseModel):
+    """Opening hours of one block, "HH:MM" in the business time zone (BSON has no time type)."""
+
+    start: str
+    end: str
+
+    @field_validator("start", "end")
+    @classmethod
+    def on_grid(cls, value: str) -> str:
+        try:
+            parsed = time.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("Usa el formato HH:MM.") from exc
+        if parsed.minute % 15 or parsed.second:
+            raise ValueError("Los horarios van en múltiplos de 15 minutos.")
+        return parsed.strftime("%H:%M")
+
+    @model_validator(mode="after")
+    def ordered(self) -> "TimeRange":
+        if self.end_time <= self.start_time:
+            raise ValueError("La hora de cierre debe ser posterior a la de apertura.")
+        return self
+
+    @property
+    def start_time(self) -> time:
+        return time.fromisoformat(self.start)
+
+    @property
+    def end_time(self) -> time:
+        return time.fromisoformat(self.end)
+
+
+class Service(BaseModel):
+    id: str = Field(default_factory=lambda: secrets.token_hex(4))
+    name: str
+    duration_minutes: int = Field(ge=5, le=480)
+    price: int | None = Field(default=None, ge=0)  # in the local currency, without decimals
+    description: str = ""
+
+
+class BookingRules(BaseModel):
+    min_notice_minutes: int = Field(default=60, ge=0)
+    max_days_ahead: int = Field(default=60, ge=1, le=365)
 
 
 class Faq(BaseModel):
@@ -23,6 +81,10 @@ class Tenant(Document):
     # What the assistant may tell customers. Anything else goes to a person (ADR 0009).
     about: str = ""
     faqs: list[Faq] = Field(default_factory=list)
+    # Scheduling (ADR 0022). One agenda per business in the MVP.
+    services: list[Service] = Field(default_factory=list)
+    opening_hours: dict[Weekday, list[TimeRange]] = Field(default_factory=dict)
+    booking: BookingRules = Field(default_factory=BookingRules)
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
