@@ -6,6 +6,8 @@ from app.modules.assistant import llm
 from app.modules.assistant import service as assistant
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Contact, Conversation, Message
+from app.modules.knowledge import service as knowledge
+from app.modules.knowledge import voyage
 from app.workers import jobs as worker_jobs
 from tests.factories import customer_writes, make_tenant_with_owner
 from tests.fake_claude import FakeClaude, calls, refuses, says
@@ -50,6 +52,7 @@ async def test_answers_with_the_business_information(claude, jobs):
     assert reply.trace["input_tokens"] == 1000
     assert reply.trace["output_tokens"] == 100
     assert reply.trace["cost_usd"] == pytest.approx(0.00015)
+    assert reply.source is None  # it did not use the knowledge base
 
 
 async def test_request_keeps_instructions_and_customer_text_apart(claude):
@@ -78,7 +81,8 @@ async def test_sends_the_privacy_notice_once_before_the_first_reply(claude):
     await assistant.reply(tenant.id, conversation.id)
 
     notice, first, second = await sent_by_assistant(tenant, conversation)
-    assert notice.source == "privacy_notice"
+    assert notice.trace == {"kind": "privacy_notice"}
+    assert notice.source is None
     assert "datos personales" in notice.content
     assert [first.content, second.content] == ["¡Hola!", "Claro."]
     # The notice is not part of what the model reads.
@@ -251,3 +255,100 @@ async def test_job_hands_over_after_the_last_retry(claude):
 
     current = await Conversation.get(conversation.id)
     assert current.status == "human"
+
+
+@pytest.fixture
+def knowledge_base(monkeypatch):
+    """A business with indexed texts; the vector search itself is tested in its module."""
+    queries: list[str] = []
+    outcome: dict = {"result": None}
+
+    async def ready(tenant_id):
+        return True
+
+    async def search(tenant_id, query):
+        queries.append(query)
+        if isinstance(outcome["result"], Exception):
+            raise outcome["result"]
+        return outcome["result"]
+
+    monkeypatch.setattr(knowledge, "has_ready_entries", ready)
+    monkeypatch.setattr(knowledge, "search", search)
+    outcome["result"] = knowledge.SearchResult(
+        chunks=[
+            knowledge.Chunk(
+                entry_id="e1",
+                title="Parqueadero",
+                text="Hay parqueadero gratuito en el sótano.",
+                score=0.9,
+            )
+        ],
+        tokens=7,
+    )
+    return outcome, queries
+
+
+async def test_search_tool_is_offered_only_with_indexed_texts(claude):
+    tenant, conversation = await chat()
+    claude.will(says("Hola"))
+
+    await assistant.reply(tenant.id, conversation.id)
+
+    names = [tool["name"] for tool in claude.requests[0]["tools"]]
+    assert "search_knowledge" not in names
+
+
+async def test_answers_from_the_knowledge_base_and_names_the_source(claude, knowledge_base):
+    _, queries = knowledge_base
+    tenant, conversation = await chat("¿Tienen parqueadero?")
+    claude.will(
+        calls("search_knowledge", query="parqueadero"),
+        says("Sí, hay parqueadero gratuito en el sótano."),
+    )
+
+    await assistant.reply(tenant.id, conversation.id)
+
+    assert "search_knowledge" in [tool["name"] for tool in claude.requests[0]["tools"]]
+    assert queries == ["parqueadero"]
+    [result] = claude.tool_results(1)
+    assert "Hay parqueadero gratuito en el sótano." in result["content"]
+    assert "Parqueadero" in result["content"]
+    [reply] = await sent_by_assistant(tenant, conversation)
+    assert reply.source == "Parqueadero"
+    assert reply.trace["sources"] == [{"entry_id": "e1", "title": "Parqueadero"}]
+    assert reply.trace["embedding_tokens"] == 7
+
+
+async def test_empty_search_tells_the_model_there_is_nothing(claude, knowledge_base):
+    outcome, _ = knowledge_base
+    outcome["result"] = knowledge.SearchResult(chunks=[], tokens=3)
+    tenant, conversation = await chat("¿Atienden perros?")
+    claude.will(
+        calls("search_knowledge", query="perros"),
+        calls("hand_over_to_person", reason="no_information"),
+        says("Te comunico con una persona."),
+    )
+
+    await assistant.reply(tenant.id, conversation.id)
+
+    [result] = claude.tool_results(1)
+    assert "No hay información" in result["content"]
+    [reply] = await sent_by_assistant(tenant, conversation)
+    assert reply.source is None
+    assert reply.unanswered is True
+
+
+async def test_search_outage_is_reported_to_the_model(claude, knowledge_base):
+    outcome, _ = knowledge_base
+    outcome["result"] = voyage.TemporaryError("HTTP 503")
+    tenant, conversation = await chat("¿Tienen parqueadero?")
+    claude.will(
+        calls("search_knowledge", query="parqueadero"),
+        calls("hand_over_to_person", reason="no_information"),
+        says("Te comunico con una persona."),
+    )
+
+    await assistant.reply(tenant.id, conversation.id)
+
+    [result] = claude.tool_results(1)
+    assert result["is_error"] is True

@@ -51,3 +51,19 @@ async def customer_writes(
         wa_message_id=wa_message_id,
         channel=channel,
     )
+
+
+def as_current(user: User):
+    """The session view of a user, as services receive it from the API."""
+    from beanie import PydanticObjectId
+
+    from app.modules.auth.schemas import CurrentUser
+
+    return CurrentUser(
+        session_id=PydanticObjectId(),
+        user_id=user.id,
+        tenant_id=user.tenant_id,
+        role=user.role,
+        name=user.name,
+        email=user.email,
+    )

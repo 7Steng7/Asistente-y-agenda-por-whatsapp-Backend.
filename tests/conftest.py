@@ -1,3 +1,4 @@
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -59,6 +60,7 @@ def test_env(mongodb_uri: str, redis_url: str) -> Iterator[None]:
         "WHATSAPP_APP_SECRET": WHATSAPP_APP_SECRET,
         "WHATSAPP_VERIFY_TOKEN": "test-verify-token",
         "WHATSAPP_ACCESS_TOKEN": "test-access-token",
+        "VOYAGE_API_KEY": "test-voyage-key",
     }
     previous = {key: os.environ.get(key) for key in values}
     os.environ.update(values)
@@ -74,9 +76,14 @@ def test_env(mongodb_uri: str, redis_url: str) -> Iterator[None]:
 
 @pytest.fixture(scope="session")
 async def database(test_env: None) -> AsyncIterator[None]:
-    from app.core.db import DOCUMENT_MODELS, init_db
+    from app.core.db import DOCUMENT_MODELS, init_db, vector_index_ready
 
     client = await init_db(get_settings())
+    database = client[get_settings().mongodb_db]
+    for _ in range(150):  # Atlas builds the vector index in the background
+        if await vector_index_ready(database):
+            break
+        await asyncio.sleep(0.2)
     yield
     await client.drop_database(get_settings().mongodb_db)
     await client.close()

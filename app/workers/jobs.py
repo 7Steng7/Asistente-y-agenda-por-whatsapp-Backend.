@@ -6,6 +6,8 @@ from beanie import PydanticObjectId
 
 from app.modules.assistant import llm
 from app.modules.assistant import service as assistant
+from app.modules.knowledge import service as knowledge
+from app.modules.knowledge import voyage
 from app.modules.whatsapp import client as whatsapp_client
 from app.modules.whatsapp import service as whatsapp
 
@@ -28,6 +30,17 @@ async def reply_to_customer(ctx: dict[str, Any], *, tenant_id: str, conversation
     except llm.TemporaryError:
         if _last_attempt(ctx):
             await assistant.give_up(tenant, conversation)
+            return
+        raise
+
+
+async def index_knowledge(ctx: dict[str, Any], *, tenant_id: str, entry_id: str) -> None:
+    tenant, entry = PydanticObjectId(tenant_id), PydanticObjectId(entry_id)
+    try:
+        await knowledge.index_entry(tenant, entry)
+    except voyage.TemporaryError:
+        if _last_attempt(ctx):
+            await knowledge.mark_failed(tenant, entry)
             return
         raise
 

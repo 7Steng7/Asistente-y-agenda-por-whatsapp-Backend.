@@ -3,25 +3,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.core.errors import Conflict, NotFound
-from app.modules.auth.schemas import CurrentUser
 from app.modules.conversations import service
 from app.modules.conversations.models import Conversation, Message
-from tests.factories import customer_writes, make_reception, make_tenant_with_owner
+from tests.factories import as_current, customer_writes, make_reception, make_tenant_with_owner
 
 pytestmark = pytest.mark.usefixtures("database")
-
-
-def as_current(user) -> CurrentUser:
-    from beanie import PydanticObjectId
-
-    return CurrentUser(
-        session_id=PydanticObjectId(),
-        user_id=user.id,
-        tenant_id=user.tenant_id,
-        role=user.role,
-        name=user.name,
-        email=user.email,
-    )
 
 
 async def test_incoming_messages_open_one_conversation_per_contact():

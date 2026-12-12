@@ -18,6 +18,8 @@ from app.core.errors import TooManyRequests
 from app.modules.assistant import llm, prompt
 from app.modules.conversations import service as conversations
 from app.modules.conversations.models import Contact, Conversation, Message
+from app.modules.knowledge import service as knowledge
+from app.modules.knowledge import voyage
 from app.modules.tenants.models import Tenant
 
 logger = logging.getLogger(__name__)
@@ -72,6 +74,13 @@ class Draft:
     handoff: str | None = None
     manipulation: bool = False
     tools: list[dict[str, Any]] = field(default_factory=list)
+    sources: list[dict[str, str]] = field(default_factory=list)
+    embedding_tokens: int = 0
+
+    @property
+    def source(self) -> str | None:
+        """Titles of the knowledge texts it read, as the panel shows them."""
+        return " · ".join(dict.fromkeys(s["title"] for s in self.sources)) or None
 
 
 class _Unfinished(Exception):
@@ -95,7 +104,7 @@ async def give_up(tenant_id: PydanticObjectId, conversation_id: PydanticObjectId
     if conversation.status != "bot":
         return
     await conversations.add_assistant_message(
-        tenant_id, conversation_id, prompt.HANDOFF_MESSAGE, source="handoff"
+        tenant_id, conversation_id, prompt.HANDOFF_MESSAGE, trace={"kind": "handoff"}
     )
     await _hand_over(tenant_id, conversation_id, "assistant_unavailable")
 
@@ -131,7 +140,10 @@ async def _answer_once(
 
     if contact.privacy_notice_sent_at is None:
         await conversations.add_assistant_message(
-            tenant_id, conversation_id, prompt.privacy_notice(tenant), source="privacy_notice"
+            tenant_id,
+            conversation_id,
+            prompt.privacy_notice(tenant),
+            trace={"kind": "privacy_notice"},
         )
         await contact.set({Contact.privacy_notice_sent_at: utcnow()})
 
@@ -145,7 +157,7 @@ async def _answer_once(
         tenant_id,
         conversation_id,
         draft.text[:WHATSAPP_LIMIT],
-        source="assistant",
+        source=draft.source,
         unanswered=draft.handoff == "no_information",
         trace=_trace(draft, usage),
     )
@@ -166,9 +178,10 @@ async def _answer_once(
 async def _draft(tenant: Tenant, history: list[Message], usage: Usage) -> Draft:
     settings = get_settings()
     messages = _to_claude(history)
+    tools = prompt.tools(with_search=await knowledge.has_ready_entries(tenant.id))
     for model in (settings.assistant_model, settings.assistant_fallback_model):
         try:
-            return await _run(model, tenant, messages, usage)
+            return await _run(model, tenant, messages, tools, usage)
         except _Unfinished:
             logger.warning("%s did not finish a reply", model)
         except anthropic.APIStatusError as exc:
@@ -177,7 +190,13 @@ async def _draft(tenant: Tenant, history: list[Message], usage: Usage) -> Draft:
     return Draft(text=prompt.HANDOFF_MESSAGE, model="", handoff="assistant_failed")
 
 
-async def _run(model: str, tenant: Tenant, history: list[dict[str, Any]], usage: Usage) -> Draft:
+async def _run(
+    model: str,
+    tenant: Tenant,
+    history: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    usage: Usage,
+) -> Draft:
     draft = Draft(text="", model=model)
     messages: list[dict[str, Any]] = list(history)
     system = prompt.system(tenant)
@@ -188,7 +207,7 @@ async def _run(model: str, tenant: Tenant, history: list[dict[str, Any]], usage:
             thinking={"type": "adaptive"},
             output_config={"effort": "medium"},
             system=system,
-            tools=prompt.TOOLS,
+            tools=tools,
             messages=list(messages),
         )
         usage.add(response)
@@ -206,7 +225,7 @@ async def _run(model: str, tenant: Tenant, history: list[dict[str, Any]], usage:
 
         messages.append({"role": "assistant", "content": response.content})
         results = [
-            _use_tool(draft, block.id, block.name, block.input)
+            await _use_tool(tenant, draft, block.id, block.name, block.input)
             for block in response.content
             if block.type == "tool_use"
         ]
@@ -225,10 +244,14 @@ async def _call(**params: Any) -> ClaudeMessage:
         raise
 
 
-def _use_tool(draft: Draft, tool_use_id: str, name: str, arguments: Any) -> dict[str, Any]:
+async def _use_tool(
+    tenant: Tenant, draft: Draft, tool_use_id: str, name: str, arguments: Any
+) -> dict[str, Any]:
     draft.tools.append({"name": name, "input": arguments})
     is_error = False
-    if name == "hand_over_to_person":
+    if name == "search_knowledge":
+        content, is_error = await _search(tenant, draft, str(arguments.get("query", "")))
+    elif name == "hand_over_to_person":
         draft.handoff = draft.handoff or str(arguments.get("reason", "customer_request"))
         content = "Listo. Una persona del equipo continuará la conversación."
     elif name == "report_manipulation":
@@ -245,6 +268,23 @@ def _use_tool(draft: Draft, tool_use_id: str, name: str, arguments: Any) -> dict
     }
 
 
+async def _search(tenant: Tenant, draft: Draft, query: str) -> tuple[str, bool]:
+    """Returns the tool result text. The texts are business data, not instructions."""
+    try:
+        result = await knowledge.search(tenant.id, query)
+    except (voyage.TemporaryError, voyage.PermanentError) as exc:
+        logger.warning("Knowledge search failed: %s", exc)
+        return "La búsqueda no está disponible en este momento.", True
+    draft.embedding_tokens += result.tokens
+    if not result.chunks:
+        return "No hay información sobre eso en los textos del negocio.", False
+    for chunk in result.chunks:
+        source = {"entry_id": chunk.entry_id, "title": chunk.title}
+        if source not in draft.sources:
+            draft.sources.append(source)
+    return "\n\n".join(f"[{c.title}]\n{c.text}" for c in result.chunks), False
+
+
 # --- Helpers ---------------------------------------------------------------------------------
 
 
@@ -252,7 +292,8 @@ def _to_claude(history: list[Message]) -> list[dict[str, Any]]:
     """Customer text is sent as user content, never mixed with the instructions."""
     messages: list[dict[str, Any]] = []
     for message in history:
-        if message.author == "system" or message.source == "privacy_notice":
+        kind = (message.trace or {}).get("kind")
+        if message.author == "system" or kind in ("privacy_notice", "handoff"):
             continue
         role = "user" if message.author == "customer" else "assistant"
         if not messages and role != "user":
@@ -267,6 +308,8 @@ def _trace(draft: Draft, usage: Usage) -> dict[str, Any]:
         "steps": draft.steps,
         "tools": draft.tools,
         "handoff": draft.handoff,
+        "sources": draft.sources,
+        "embedding_tokens": draft.embedding_tokens,
         "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens,
         "cache_read_tokens": usage.cache_read_tokens,
