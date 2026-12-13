@@ -117,7 +117,7 @@ async def create_user(
 ) -> User:
     company = await Company.get(company_id)
     if company is None:
-        raise NotFound("The business does not exist.")
+        raise NotFound("El negocio no existe.")
     email = normalize_email(email)
     check_password_policy(password, context=[email, name, company.name])
     user = User(

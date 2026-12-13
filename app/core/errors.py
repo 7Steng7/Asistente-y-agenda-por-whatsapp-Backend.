@@ -102,7 +102,7 @@ def register_error_handlers(app: FastAPI) -> None:
             {"field": ".".join(str(part) for part in error["loc"]), "message": error["msg"]}
             for error in exc.errors()
         ]
-        return problem(request, 422, "The request has invalid fields.", errors=errors)
+        return problem(request, 422, "Hay campos con valores no válidos.", errors=errors)
 
     @app.exception_handler(Exception)
     async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
